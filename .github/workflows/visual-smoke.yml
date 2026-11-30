@@ -1,7 +1,5 @@
 name: Visual smoke verification
 on:
-  push:
-    branches: [fix/instant-pto-balance-ux]
   pull_request:
 permissions:
   contents: read
@@ -11,6 +9,8 @@ jobs:
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
       - uses: actions/setup-node@v4
         with:
           node-version: 22
@@ -24,6 +24,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           ref: ed543d9c923af0974e3f2df701f33e110046c96b
+          persist-credentials: false
           path: .visual-baseline
       - run: npm ci && npm run build
         working-directory: .visual-baseline
