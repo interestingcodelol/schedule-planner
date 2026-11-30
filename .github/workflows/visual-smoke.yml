@@ -8,10 +8,10 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           persist-credentials: false
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@v7
         with:
           node-version: 22
           cache: npm
@@ -21,7 +21,7 @@ jobs:
       - run: npm run lint
       - run: npm test
       - run: npm run build
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           ref: ed543d9c923af0974e3f2df701f33e110046c96b
           persist-credentials: false
@@ -31,7 +31,7 @@ jobs:
       - run: npm run test:visual
         env:
           BASELINE_URL: http://127.0.0.1:4174
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         if: ${{ !cancelled() }}
         with:
           name: planner-visual-verification
