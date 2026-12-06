@@ -1,13 +1,13 @@
 import type { AppState } from './types'
 
-const DB_NAME = 'schedule-planner'
-const STORE_NAME = 'state'
+export const DB_NAME = 'schedule-planner'
+export const STORE_NAME = 'state'
 // Separate records prevent pre-ledger builds from reading or overwriting v2.
 // Keep the database version unchanged so an older open tab cannot block us.
-const STATE_KEY = 'app-state-v2'
-const LEGACY_STATE_KEY = 'app-state'
-const MIGRATION_KEY = 'schema-v2-initialized'
-const DB_VERSION = 1
+export const STATE_KEY = 'app-state-v2'
+export const LEGACY_STATE_KEY = 'app-state'
+export const IDB_MIGRATION_KEY = 'schema-v2-initialized'
+export const DB_VERSION = 1
 
 function openDb(): Promise<IDBDatabase> {
   return new Promise((resolve, reject) => {
@@ -40,7 +40,7 @@ export async function loadLegacyStateFromIdb(): Promise<AppState | null> {
 }
 
 export async function hasV2MigrationInIdb(): Promise<boolean> {
-  return (await readRecord<boolean>(MIGRATION_KEY)) === true
+  return (await readRecord<boolean>(IDB_MIGRATION_KEY)) === true
 }
 
 /** Keep an unreadable snapshot before repairing its active record. A failed
@@ -85,7 +85,7 @@ export async function saveStateToIdb(state: AppState): Promise<void> {
       const tx = db.transaction(STORE_NAME, 'readwrite')
       const store = tx.objectStore(STORE_NAME)
       store.put(state, STATE_KEY)
-      store.put(true, MIGRATION_KEY)
+      store.put(true, IDB_MIGRATION_KEY)
       tx.oncomplete = () => resolve()
       tx.onerror = () => resolve()
       tx.onabort = () => resolve()
@@ -103,7 +103,7 @@ export async function clearIdbState(): Promise<void> {
       const store = tx.objectStore(STORE_NAME)
       store.delete(STATE_KEY)
       store.delete(LEGACY_STATE_KEY)
-      store.put(true, MIGRATION_KEY)
+      store.put(true, IDB_MIGRATION_KEY)
       tx.oncomplete = () => resolve()
       tx.onerror = () => resolve()
       tx.onabort = () => resolve()

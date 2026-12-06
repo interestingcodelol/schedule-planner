@@ -35,10 +35,15 @@ jobs:
       - name: Install dependencies
         run: npm ci
 
+      # Repository variable PLANNER_BRIDGE=on switches this address to the
+      # bridge build, which hands each visitor's saved planner to the permanent
+      # address and sends them there (docs/address-migration.md). Unset or any
+      # other value builds the full app, which is also the rollback.
       - name: Build (Vite)
         run: npm run build
         env:
           VITE_BASE_PATH: /schedule-planner/
+          VITE_BRIDGE: ${{ vars.PLANNER_BRIDGE == 'on' && 'true' || 'false' }}
 
       - name: Create SPA fallback (404.html)
         run: cp dist/index.html dist/404.html
@@ -67,7 +72,10 @@ jobs:
         id: deployment
         uses: actions/deploy-pages@v4
 
+  # The full-app checks only apply while this address serves the app. Once it
+  # serves the bridge, the same checks run against the permanent address.
   verify-live:
+    if: ${{ vars.PLANNER_BRIDGE != 'on' }}
     needs: deploy
     runs-on: ubuntu-latest
     permissions:
@@ -94,3 +102,24 @@ jobs:
             test-results/
             playwright-report/
           retention-days: 7
+
+  verify-bridge:
+    if: ${{ vars.PLANNER_BRIDGE == 'on' }}
+    needs: deploy
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - name: Verify the bridge is live and points at the permanent address
+        run: |
+          set -euo pipefail
+          base=https://interestingcodelol.github.io/schedule-planner/
+          for i in $(seq 1 30); do
+            commit=$(curl -fsS "${base}version.json?t=$(date +%s)" | sed -n 's/.*"commit":"\([0-9a-f]*\)".*/\1/p')
+            [ "$commit" = "${GITHUB_SHA}" ] && break
+            sleep 10
+          done
+          [ "$commit" = "${GITHUB_SHA}" ] || { echo "published commit is $commit, expected ${GITHUB_SHA}"; exit 1; }
+          script=$(curl -fsS "$base" | grep -o 'src="/schedule-planner/assets/[^"]*\.js"' | head -1 | cut -d'"' -f2)
+          curl -fsS "https://interestingcodelol.github.io${script}" | grep -q 'sp-move:offer'
+          echo "bridge build is live"
