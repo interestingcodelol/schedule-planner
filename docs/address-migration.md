@@ -205,3 +205,7 @@ Each step can be undone on its own, and no step deletes data.
   "previous address" (`127.0.0.1:4301/schedule-planner/`) and the app for a local
   "permanent address" (`localhost:4302/`). It then runs every case above in Chromium,
   Firefox and WebKit (`e2e-move/`).
+- Speed: `npm run bench:move` times each stage of a move (card shown, click,
+  receiver ready, offer, hash, writes, receipt, app loaded, planner rendered) in a
+  cold headless browser against the local test servers; `-- --live` runs it against
+  the real addresses with a throwaway synthetic planner in a fresh browser context.

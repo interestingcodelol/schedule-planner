@@ -644,7 +644,10 @@ export default function App() {
   if (hydration !== 'ready') {
     return (
       <main className="min-h-screen flex items-center justify-center p-6 bg-slate-950 text-slate-100">
-        <section className="max-w-md rounded-xl border border-slate-700 bg-slate-900 p-6" aria-live="polite">
+        {/* While loading, the card fades in only after a short delay: most
+            planners open well within it, and a card that flashes for a moment
+            reads as a slow start. It is in the DOM (and announced) at once. */}
+        <section className={`max-w-md rounded-xl border border-slate-700 bg-slate-900 p-6${hydration === 'loading' ? ' reveal-after-delay' : ''}`} aria-live="polite">
           <h1 className="text-xl font-semibold">{hydration === 'loading' ? 'Loading your saved planner' : 'Your saved planner needs attention'}</h1>
           <p className="mt-3 text-sm leading-relaxed text-slate-300">
             {hydration === 'loading' ? 'Checking both saved copies before opening your planner.' : `We couldn’t safely open your saved data. Your existing records have been left in place. ${hydrationError}`}

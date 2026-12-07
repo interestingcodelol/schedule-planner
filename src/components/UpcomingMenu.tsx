@@ -11,7 +11,7 @@ import { createPortal } from 'react-dom'
 import { parseISO, startOfDay } from 'date-fns'
 import { CalendarDays, Palmtree } from 'lucide-react'
 import { useAppState } from '../context'
-import { analyzeTripImpact } from '../lib/projection'
+import { tripItselfShortfall } from '../lib/projection'
 import type { AppState, PlannedVacation } from '../lib/types'
 import { useUpcomingItems, type InfoEvent } from '../lib/upcomingItems'
 import { navigateCalendarToDate } from '../lib/calendarNav'
@@ -54,9 +54,13 @@ export function UpcomingMenu({ renderTrigger, align = 'left' }: Props = {}) {
     top: 0,
     left: 0,
   })
-  const today = startOfDay(parseISO(getNowInZone(state.profile.timezone || 'America/New_York').isoDate))
+  const todayIso = getNowInZone(state.profile.timezone || 'America/New_York').isoDate
 
+  // Keyed on the date string, not a Date object: a fresh Date each render
+  // used to re-run this whole check (two projections per trip) on every
+  // render, including each time the menu opened.
   const hasUnaffordable = useMemo(() => {
+    const today = startOfDay(parseISO(todayIso))
     return sortedVacations.some((v) => {
       const end = parseISO(v.endDate)
       if (end < today) return false
@@ -66,10 +70,9 @@ export function UpcomingMenu({ renderTrigger, align = 'left' }: Props = {}) {
         ...state,
         plannedVacations: state.plannedVacations.filter((p) => p.id !== v.id),
       }
-      const impact = analyzeTripImpact(stateWithoutThis, v, end)
-      return impact.tripItselfShortfall > 0
+      return tripItselfShortfall(stateWithoutThis, v) > 0
     })
-  }, [sortedVacations, state, today])
+  }, [sortedVacations, state, todayIso])
 
   useEffect(() => {
     if (!open) return

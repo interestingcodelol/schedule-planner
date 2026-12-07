@@ -1,6 +1,6 @@
 import { getNowInZone } from '../lib/timeUtils'
 import { countWorkDays } from '../lib/projection'
-import { useMemo, useState, useRef, useEffect } from 'react'
+import { lazy, Suspense, useMemo, useState, useRef, useEffect } from 'react'
 import {
   addMonths,
   subMonths,
@@ -18,11 +18,18 @@ import {
 import { ChevronLeft, ChevronRight, RotateCcw } from 'lucide-react'
 import { useAppState } from '../context'
 import { CalendarDay } from './CalendarDay'
-import { DayPopover } from './DayPopover'
 import type { PlannedVacation } from '../lib/types'
 import { isHoliday } from '../lib/holidays'
 import { subscribeToCalendarNav } from '../lib/calendarNav'
 import { showToast } from '../lib/toastBus'
+import { whenIdle } from '../lib/whenIdle'
+import { LazyPanelBoundary } from './LazyPanelBoundary'
+
+// The day editor opens only on a click, so it stays out of the first-paint
+// bundle. It is fetched as soon as the browser is idle, so the first click
+// normally finds it already loaded.
+const loadDayPopover = () => import('./DayPopover')
+const DayPopover = lazy(() => loadDayPopover().then((m) => ({ default: m.DayPopover })))
 
 export function CalendarView() {
   const {
@@ -38,6 +45,14 @@ export function CalendarView() {
   const [currentMonth, setCurrentMonth] = useState(() => startOfMonth(today))
 
   useEffect(() => subscribeToCalendarNav((date) => setCurrentMonth(startOfMonth(date))), [])
+  useEffect(
+    () =>
+      whenIdle(() => {
+        // A failed preload is harmless: lazy() fetches again when the editor opens.
+        loadDayPopover().catch(() => {})
+      }),
+    [],
+  )
 
   const days = useMemo(() => {
     const monthStart = startOfMonth(currentMonth)
@@ -356,14 +371,18 @@ export function CalendarView() {
 
       {/* Day modal */}
       {popoverDate && (
-        <DayPopover
-          date={popoverDate}
-          existing={popoverExisting}
-          hoursPerWorkDay={state.policy.hoursPerWorkDay}
-          onSave={handlePopoverSave}
-          onRemove={handlePopoverRemove}
-          onClose={() => setPopoverDate(null)}
-        />
+        <LazyPanelBoundary>
+          <Suspense fallback={null}>
+            <DayPopover
+              date={popoverDate}
+              existing={popoverExisting}
+              hoursPerWorkDay={state.policy.hoursPerWorkDay}
+              onSave={handlePopoverSave}
+              onRemove={handlePopoverRemove}
+              onClose={() => setPopoverDate(null)}
+            />
+          </Suspense>
+        </LazyPanelBoundary>
       )}
 
       <div className="px-3 sm:px-5 py-2 border-t border-gray-200/60 dark:border-gray-700/40 flex flex-wrap items-center gap-x-4 gap-y-1 text-xs font-medium text-gray-500 dark:text-gray-400 shrink-0">
