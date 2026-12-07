@@ -6,9 +6,10 @@ type Props = {
   children: ReactNode
   /** Called when the notice is dismissed; close the panel here. */
   onDismiss?: () => void
-  /** When this value changes (for example the panel is opened again), the
-   *  boundary clears and renders the panel again; a panel made with
-   *  lazyWithRetry then downloads its code again. */
+  /** When this value changes (the panel is closed or opened again), the
+   *  boundary clears its notice. It does not re-download the code: React.lazy
+   *  and the browser both remember a failed download for the rest of the
+   *  visit, so the notice's Reload button is the way back. */
   resetKey?: unknown
 }
 type State = { error: Error | null; dismissed: boolean }
