@@ -2,7 +2,7 @@
 
 A browser-based PTO and vacation accrual planner. Track vacation, sick, and bank hours, project balances forward, and plan time off with an interactive calendar. All data stays in your browser.
 
-**Live demo:** [interestingcodelol.github.io/schedule-planner](https://interestingcodelol.github.io/schedule-planner/)
+**Live:** [planner.koenvandenbrand.com](https://planner.koenvandenbrand.com/)
 
 ## Why this exists
 
