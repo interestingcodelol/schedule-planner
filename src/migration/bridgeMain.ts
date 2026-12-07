@@ -7,7 +7,7 @@ import { backupFilename, buildBackupJson } from '../lib/storage'
 import { SOURCE_BASE, TARGET_BASE, TARGET_ORIGIN, RECEIVER_PATH } from './config'
 import { MOVED_OUT_KEY, canonicalJson, resolveSnapshot, sha256Hex, targetUrl, type Snapshot } from './merge'
 import { isAck, isError, isReady, newNonce, type OfferMessage } from './protocol'
-import { readSnapshot } from './snapshotIo'
+import { readLocalEntries, readSnapshot } from './snapshotIo'
 import { downloadText, mountCard, paragraph, setStatus } from './ui'
 
 const ANSWER_TIMEOUT_MS = 20_000
@@ -24,7 +24,15 @@ function go(): void {
 type Prepared = { snapshot: Snapshot; payload: string; hash: string }
 
 async function prepare(): Promise<Prepared> {
-  const snapshot = await readSnapshot(true)
+  let snapshot: Snapshot
+  try {
+    snapshot = await readSnapshot(true)
+  } catch {
+    // IndexedDB failed, but the app treats it as optional and keeps a full
+    // copy of the planner in localStorage, so move that. This throws only
+    // when localStorage itself is blocked.
+    snapshot = { format: 'schedule-planner-move', v: 1, local: readLocalEntries(), idb: {} }
+  }
   const payload = canonicalJson(snapshot)
   return { snapshot, payload, hash: await sha256Hex(payload) }
 }

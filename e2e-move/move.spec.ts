@@ -108,6 +108,29 @@ test('a planner saved only by an older app version is moved and upgraded', async
   expect(after.idb['app-state']).toBeDefined()
 })
 
+test('IndexedDB failing at the old address still moves a planner kept in localStorage', async ({ page }) => {
+  // The app treats IndexedDB as optional and keeps a full copy in
+  // localStorage, so a planner can live there alone while IndexedDB is broken
+  // (Safari's lost connection, Chromium's backing-store error, Firefox with
+  // IndexedDB disabled). `seed` also creates the database, as the app would.
+  await page.goto(OLD_BLANK)
+  await seed(page, { local: { [V2]: JSON.stringify(planner(700, 'Only in localStorage')) } })
+  const oldOrigin = new URL(OLD).origin
+  await page.addInitScript((origin) => {
+    if (location.origin !== origin) return
+    IDBFactory.prototype.open = function () {
+      throw new DOMException('Internal error opening backing store', 'UnknownError')
+    }
+  }, oldOrigin)
+  await page.goto(OLD)
+  await expect(page.getByTestId('move-button')).toBeVisible()
+  await moveAndLand(page, NEW)
+  await expect(page.getByLabel(/Available now:/)).toBeVisible()
+  const after = await readAll(page)
+  expect(JSON.parse(after.local[V2]).profile.displayName).toBe('Only in localStorage')
+  expect(JSON.parse(after.local[MOVED_IN])).toHaveLength(1)
+})
+
 test('a large planner, far beyond what fits in a URL, moves intact', async ({ page }) => {
   const big = planner(400, 'Large planner', 2000, 600)
   const text = JSON.stringify(big)
