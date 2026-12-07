@@ -1,0 +1,51 @@
+name: Deploy the permanent address
+
+# Optional alternative to `npm run deploy` from a maintainer's machine
+# (README "Deploying"). It does exactly the same: build main, deploy the
+# Workers static assets, verify live.
+#
+# Why this is safe in a public repository:
+# - It runs only when a maintainer starts it by hand (workflow_dispatch);
+#   pull requests, including ones from forks, can never trigger it.
+# - The Cloudflare token lives in the `permanent-address` environment, whose
+#   secrets are released only to this job, only on main. Add required
+#   reviewers to that environment for a second pair of eyes.
+# - It does nothing until the repository variable PERMANENT_DEPLOY is `on`.
+#
+# Actions are pinned to commit SHAs because this job holds a secret.
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: permanent-address
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    if: ${{ vars.PERMANENT_DEPLOY == 'on' && github.ref == 'refs/heads/main' }}
+    runs-on: ubuntu-latest
+    environment:
+      name: permanent-address
+      url: https://planner.koenvandenbrand.com
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 22
+      - run: npm ci --no-audit --no-fund
+      - run: npm run build
+      - name: Check the build names this commit
+        run: node -e "const c=require('./dist/version.json').commit; if (c !== process.env.GITHUB_SHA) { console.error('version.json commit', c); process.exit(1) }"
+      - name: Deploy (pinned wrangler from package-lock.json)
+        run: npx wrangler deploy
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+      - name: Verify live
+        run: node scripts/verify-live.mjs --commit "$GITHUB_SHA"

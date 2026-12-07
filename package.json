@@ -14,7 +14,9 @@
     "typecheck": "tsc -b --noEmit",
     "test:visual": "playwright test",
     "test:move": "node e2e-move/build.mjs && playwright test --config playwright.move.config.ts",
-    "bench:move": "node e2e-move/timing.mjs"
+    "bench:move": "node e2e-move/timing.mjs",
+    "deploy": "node scripts/deploy.mjs",
+    "verify:live": "node scripts/verify-live.mjs"
   },
   "dependencies": {
     "date-fns": "^4.1.0",
@@ -44,6 +46,10 @@
     "typescript": "~6.0.2",
     "typescript-eslint": "^8.58.0",
     "vite": "^8.0.4",
-    "vitest": "^4.1.3"
+    "vitest": "^4.1.3",
+    "wrangler": "4.168.0"
+  },
+  "overrides": {
+    "ws": "8.23.1"
   }
 }
