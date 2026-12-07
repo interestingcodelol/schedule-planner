@@ -14,5 +14,7 @@
     "html_handling": "none"
   },
   "routes": [{ "pattern": "planner.koenvandenbrand.com", "custom_domain": true }],
-  "workers_dev": true
+  // No *.workers.dev address: a second origin would have its own empty
+  // storage, where a planner could end up split from the real one.
+  "workers_dev": false
 }

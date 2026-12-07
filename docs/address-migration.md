@@ -111,8 +111,10 @@ header would cut the link between the two windows (see `public/_headers`).
 **Verified receipt.** The bridge sends the snapshot as canonical JSON (keys sorted)
 along with its SHA-256 and the entry counts. The receiver recomputes the hash and
 writes. It then reads storage back and checks the safety copy and the live planner
-before replying. The bridge counts the move as done only when the receipt's hash and
-counts match what it sent, and only if its own data has not changed since.
+before replying. The counts in the receipt are counted by the receiver from the safety
+copy as read back from its own storage, not copied from the offer. The bridge counts
+the move as done only when the receipt's hash and counts match what it sent, and only
+if its own data has not changed since.
 
 ## Merge rules at the permanent address
 
@@ -139,6 +141,10 @@ On top of those rules:
   write the older planner back.
 - Supporting entries (recovery copies, reminders, older-version originals once they
   are inert) are copied only where nothing exists yet. They never overwrite.
+- Writes go in a fixed order: the safety copy, then the live planner (and the copy of
+  any planner it replaces), then supporting entries. Near the ~5 MB localStorage
+  quota the live planner therefore always lands first. A supporting entry that does
+  not fit is skipped rather than failing the move; it stays in the safety copy below.
 - Every accepted snapshot is first stored verbatim as an IndexedDB record
   `moved-snapshot-<hash>`. Whatever the merge decides, the full original stays at the
   permanent address too.
@@ -159,7 +165,10 @@ On top of those rules:
 | Pop-up blocked | Explains how to allow it; offers "Download a backup instead" (the existing restore path imports it) |
 | Window closed, network error, or no answer in 20 s | Error with "Try again"; nothing at the previous address was changed |
 | Bridge loaded inside a frame | Does nothing except show a link that opens the permanent address at the top level |
+| IndexedDB fails at the previous address | The planner is moved from localStorage, where the app keeps a full copy |
+| Reset at the previous address, recovery copies still there | The move is offered for those copies, so they are not left behind |
 | Storage blocked at the previous address | Nothing can be read, so the visitor is sent on |
+| A bridge build served on the permanent address by mistake | It shows a short "being updated" note instead of redirecting to itself |
 
 ## Rollout sequence
 
@@ -173,8 +182,11 @@ Each step can be undone on its own, and no step deletes data.
    the domain or delete the Worker. Nobody is sent there yet.
 3. **Switch the previous address to the bridge** (set `PLANNER_BRIDGE=on` and re-run
    the Pages workflow; `verify-bridge` confirms the live commit). *Rollback:* unset
-   the variable and re-run. The full app returns with every planner still in place,
-   because the bridge never deletes anything.
+   the variable and re-run. The full app returns with every planner it held before
+   the switch still in place, because the bridge never deletes anything. Changes
+   people made at the permanent address after moving do **not** come back with a
+   rollback: they stay saved at the permanent address only, and the previous address
+   shows the planner as it was when they moved.
 4. **Keep the bridge running indefinitely.** It costs nothing, and someone returning
    after months still gets their planner moved.
 
