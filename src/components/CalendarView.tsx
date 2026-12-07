@@ -371,7 +371,7 @@ export function CalendarView() {
 
       {/* Day modal */}
       {popoverDate && (
-        <LazyPanelBoundary>
+        <LazyPanelBoundary resetKey={popoverDate} onDismiss={() => setPopoverDate(null)}>
           <Suspense fallback={null}>
             <DayPopover
               date={popoverDate}

@@ -279,7 +279,9 @@ export function VacationPlanner() {
             until you click <span className="font-semibold">Add to calendar</span>.
           </p>
         </div>
-        <div className="grid grid-cols-2 gap-3">
+        {/* Side by side once each field can show a full date and its picker
+            icon; stacked on the narrowest phones. */}
+        <div className="grid grid-cols-1 min-[400px]:grid-cols-2 gap-3">
           <div>
             <label
               htmlFor="planner-start"
