@@ -1,0 +1,214 @@
+import { act, cleanup, fireEvent, render, screen } from '@testing-library/react'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import App from '../../App'
+import { useAppState } from '../../context'
+import { defaultPolicy } from '../../lib/defaultPolicy'
+import type { AppState } from '../../lib/types'
+import type { InstantReconcile, InstantSnapshot } from '../../lib/storage'
+
+const storage = vi.hoisted(() => ({
+  instant: vi.fn(),
+  reconcile: vi.fn(),
+  keepCopy: vi.fn(),
+  keepUnsaved: vi.fn(),
+  load: vi.fn(),
+  save: vi.fn(),
+  subscribe: vi.fn(),
+}))
+vi.mock('../../lib/storage', () => ({
+  CURRENT_VERSION: 2,
+  loadInstantSnapshot: storage.instant,
+  reconcileInstantSnapshot: storage.reconcile,
+  keepCopyForRecovery: storage.keepCopy,
+  keepUnsavedForRecovery: storage.keepUnsaved,
+  loadStateAsync: storage.load,
+  saveState: storage.save,
+  clearState: vi.fn(),
+  subscribeToCrossTabUpdates: storage.subscribe,
+  buildBackupJson: vi.fn(() => '{}'),
+  backupFilename: vi.fn(() => 'backup.json'),
+  describeRestoredBackup: vi.fn(() => ''),
+}))
+vi.mock('../Dashboard', () => ({
+  Dashboard: () => {
+    const { state, updateProfile } = useAppState()
+    return (
+      <div>
+        Restored dashboard <span data-testid="name">{state.profile.displayName}</span>
+        <button onClick={() => updateProfile({ displayName: 'Edited here' })}>edit</button>
+      </div>
+    )
+  },
+}))
+vi.mock('../UpdateBanner', () => ({ UpdateBanner: () => null }))
+vi.mock('../SetupWizard', () => ({ SetupWizard: () => <div>New planner setup</div> }))
+
+const fixture = (savedAt: number, displayName: string): AppState => ({
+  version: 2,
+  savedAt,
+  theme: 'dark',
+  showTour: false,
+  profile: {
+    displayName,
+    hireDate: '2023-01-01',
+    currentVacationHours: 40,
+    currentSickHours: 20,
+    currentBankHours: 0,
+    lastPaydayDate: '2026-09-25',
+    lastSyncDate: '2026-09-30',
+    timezone: 'UTC',
+  },
+  policy: { ...defaultPolicy },
+  plannedVacations: [],
+  bankHoursLog: [],
+})
+const snapshot = (state: AppState): InstantSnapshot => ({ state, raw: JSON.stringify(state) })
+
+let settle!: (outcome: InstantReconcile) => void
+let fail!: (error: Error) => void
+beforeEach(() => {
+  for (const fn of Object.values(storage)) fn.mockReset()
+  storage.subscribe.mockReturnValue(() => {})
+  storage.keepCopy.mockResolvedValue(undefined)
+  storage.keepUnsaved.mockReturnValue(true)
+  storage.reconcile.mockImplementation(
+    () =>
+      new Promise<InstantReconcile>((resolve, reject) => {
+        settle = resolve
+        fail = reject
+      }),
+  )
+  vi.useFakeTimers()
+  vi.setSystemTime(new Date('2026-09-30T15:00:00Z'))
+})
+afterEach(() => {
+  cleanup()
+  vi.useRealTimers()
+})
+
+const name = () => screen.getByTestId('name').textContent
+const savedNames = () => storage.save.mock.calls.map(([s]) => (s as AppState).profile.displayName)
+
+describe('instant open', () => {
+  it('renders from the local copy at once, with no loading card and no save until IndexedDB is checked', async () => {
+    storage.instant.mockReturnValue(snapshot(fixture(100, 'Local copy')))
+    render(<App />)
+    expect(screen.getByText(/Restored dashboard/)).toBeInTheDocument()
+    expect(name()).toBe('Local copy')
+    expect(screen.queryByText('Loading your saved planner')).not.toBeInTheDocument()
+    expect(storage.load).not.toHaveBeenCalled()
+    expect(storage.save).not.toHaveBeenCalled()
+    await act(async () => settle({ kind: 'keep' }))
+    expect(savedNames()).toEqual(['Local copy'])
+  })
+
+  it('swaps to a strictly newer IndexedDB copy when nothing was changed meanwhile', async () => {
+    storage.instant.mockReturnValue(snapshot(fixture(100, 'Local copy')))
+    render(<App />)
+    await act(async () => settle({ kind: 'newer', state: fixture(200, 'Newer IDB copy') }))
+    expect(name()).toBe('Newer IDB copy')
+    expect(storage.keepCopy).not.toHaveBeenCalled()
+    expect(savedNames()).toEqual(['Newer IDB copy'])
+  })
+
+  it('keeps both when IndexedDB turns out newer after the user already edited', async () => {
+    storage.instant.mockReturnValue(snapshot(fixture(100, 'Local copy')))
+    render(<App />)
+    act(() => fireEvent.click(screen.getByRole('button', { name: 'edit' })))
+    expect(storage.save).not.toHaveBeenCalled()
+    const newer = fixture(200, 'Newer IDB copy')
+    await act(async () => settle({ kind: 'newer', state: newer }))
+    expect(name()).toBe('Edited here')
+    expect(storage.keepCopy).toHaveBeenCalledWith(newer)
+    // The newer copy is kept before the edit is saved over it.
+    expect(storage.keepCopy.mock.invocationCallOrder[0]).toBeLessThan(storage.save.mock.invocationCallOrder[0])
+    expect(savedNames()).toEqual(['Edited here'])
+  })
+
+  it('stops saving if the newer copy cannot be kept, keeping the edit as a recovery copy', async () => {
+    storage.instant.mockReturnValue(snapshot(fixture(100, 'Local copy')))
+    storage.keepCopy.mockRejectedValue(new Error('Could not keep it'))
+    render(<App />)
+    act(() => fireEvent.click(screen.getByRole('button', { name: 'edit' })))
+    await act(async () => settle({ kind: 'newer', state: fixture(200, 'Newer IDB copy') }))
+    expect(screen.getByText('Your saved planner needs attention')).toBeInTheDocument()
+    expect(storage.save).not.toHaveBeenCalled()
+    expect(storage.keepUnsaved.mock.calls.map(([s]) => (s as AppState).profile.displayName)).toEqual(['Edited here'])
+  })
+
+  it('uses the blocking load when the local copy is not usable (e.g. corrupt local, good IndexedDB)', async () => {
+    storage.instant.mockReturnValue(null)
+    let complete!: (state: AppState) => void
+    storage.load.mockImplementation(() => new Promise((resolve) => { complete = resolve }))
+    render(<App />)
+    expect(screen.getByText('Loading your saved planner')).toBeInTheDocument()
+    expect(screen.queryByText(/Restored dashboard/)).not.toBeInTheDocument()
+    expect(storage.reconcile).not.toHaveBeenCalled()
+    await act(async () => complete(fixture(300, 'From IndexedDB')))
+    expect(name()).toBe('From IndexedDB')
+    expect(savedNames()).toEqual(['From IndexedDB'])
+  })
+
+  it('still blocks on the newer-version refusal, without saving', async () => {
+    storage.instant.mockReturnValue(snapshot(fixture(100, 'Local copy')))
+    render(<App />)
+    await act(async () => fail(new Error('Saved data was created by a newer Schedule Planner version. Update the app before loading it.')))
+    expect(screen.getByText('Your saved planner needs attention')).toBeInTheDocument()
+    expect(screen.getByText(/newer Schedule Planner version/)).toBeInTheDocument()
+    expect(storage.save).not.toHaveBeenCalled()
+    expect(storage.keepUnsaved).not.toHaveBeenCalled()
+    // Try again runs the full blocking load.
+    storage.load.mockResolvedValue(fixture(100, 'Local copy'))
+    await act(async () => fireEvent.click(screen.getByRole('button', { name: 'Try again' })))
+    expect(storage.load).toHaveBeenCalledTimes(1)
+    expect(name()).toBe('Local copy')
+  })
+
+  it('keeps an edit made before a failed check as a recovery copy', async () => {
+    storage.instant.mockReturnValue(snapshot(fixture(100, 'Local copy')))
+    render(<App />)
+    act(() => fireEvent.click(screen.getByRole('button', { name: 'edit' })))
+    await act(async () => fail(new Error('The browser database could not be read.')))
+    expect(storage.save).not.toHaveBeenCalled()
+    expect(storage.keepUnsaved.mock.calls.map(([s]) => (s as AppState).profile.displayName)).toEqual(['Edited here'])
+  })
+
+  it('takes a cross-tab save made during the check, without echoing it back', async () => {
+    storage.instant.mockReturnValue(snapshot(fixture(100, 'Local copy')))
+    render(<App />)
+    act(() => storage.subscribe.mock.calls[0][0](fixture(200, 'Other tab')))
+    expect(name()).toBe('Other tab')
+    await act(async () => settle({ kind: 'keep' }))
+    expect(name()).toBe('Other tab')
+    expect(storage.save).not.toHaveBeenCalled()
+    expect(storage.keepUnsaved).not.toHaveBeenCalled()
+  })
+
+  it('a cross-tab save during the check does not count as an edit, so a newer copy can still swap in', async () => {
+    storage.instant.mockReturnValue(snapshot(fixture(100, 'Local copy')))
+    render(<App />)
+    act(() => storage.subscribe.mock.calls[0][0](fixture(200, 'Other tab')))
+    await act(async () => settle({ kind: 'newer', state: fixture(300, 'Newer IDB copy') }))
+    expect(name()).toBe('Newer IDB copy')
+    expect(storage.keepCopy).not.toHaveBeenCalled()
+  })
+
+  it('keeps an unsaved edit when a cross-tab save replaces it during the check', async () => {
+    storage.instant.mockReturnValue(snapshot(fixture(100, 'Local copy')))
+    render(<App />)
+    act(() => fireEvent.click(screen.getByRole('button', { name: 'edit' })))
+    act(() => storage.subscribe.mock.calls[0][0](fixture(200, 'Other tab')))
+    expect(name()).toBe('Other tab')
+    expect(storage.keepUnsaved.mock.calls.map(([s]) => (s as AppState).profile.displayName)).toEqual(['Edited here'])
+  })
+
+  it('re-runs the blocking load when the local copy vanished during the check', async () => {
+    storage.instant.mockReturnValue(snapshot(fixture(100, 'Local copy')))
+    storage.load.mockResolvedValue(null)
+    render(<App />)
+    await act(async () => settle({ kind: 'recheck' }))
+    expect(storage.load).toHaveBeenCalledTimes(1)
+    expect(screen.getByText('New planner setup')).toBeInTheDocument()
+    expect(storage.save).not.toHaveBeenCalled()
+  })
+})

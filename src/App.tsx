@@ -2,10 +2,16 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 import type { AppState, BankHoursEntry, PlannedVacation } from './lib/types'
 import {
   loadStateAsync,
+  loadInstantSnapshot,
+  reconcileInstantSnapshot,
+  keepCopyForRecovery,
+  keepUnsavedForRecovery,
   saveState,
   clearState,
   subscribeToCrossTabUpdates,
   describeRestoredBackup,
+  buildBackupJson,
+  backupFilename,
 } from './lib/storage'
 import { SetupWizard } from './components/SetupWizard'
 import { Dashboard } from './components/Dashboard'
@@ -79,14 +85,185 @@ function balancesChanged(
   )
 }
 
+/** Migration plus catch-up without side effects, so it can run during the
+ *  first render. The caller shows the summary toast, if any, from an effect. */
+function restoreSnapshot(state: AppState): { state: AppState; catchUpMessage: string | null } {
+  const migrated = migrateState(state)
+  const result = catchUpState(migrated)
+  return {
+    state: appendCatchUpHistory(migrated, result),
+    catchUpMessage: result.applied ? summarizeCatchUp(result.events) : null,
+  }
+}
+
+interface InstantOpen {
+  restored: AppState
+  isDemo: boolean
+  catchUpMessage: string | null
+}
+
+/** Open straight from the synchronous localStorage copy when it is usable.
+ *  Returns null (the blocking two-store load) for anything else. */
+function openInstantly(): InstantOpen | null {
+  const snapshot = loadInstantSnapshot()
+  if (!snapshot) return null
+  try {
+    const { state, catchUpMessage } = restoreSnapshot(snapshot.state)
+    return { restored: state, isDemo: snapshot.state.profile.displayName === 'Demo User', catchUpMessage }
+  } catch {
+    // Let the blocking load meet the same problem and show its error card.
+    return null
+  }
+}
+
+/** Hydration phases:
+ *  - loading: the blocking two-store load (no usable local copy); card shown.
+ *  - syncing: opened from the local copy; IndexedDB is read in the background
+ *    and no save of any kind happens until that check settles.
+ *  - settling: a newer IndexedDB copy was found after the user changed
+ *    something; it is being kept for recovery before saves resume.
+ *  - ready: both stores checked; saves flow normally.
+ *  - error: a store could not be checked safely; card with Try again. */
+type Hydration = 'loading' | 'syncing' | 'settling' | 'ready' | 'error'
+
 export default function App() {
-  const [{ state, isDemo }, setAppData] = useState<{ state: AppState | null; isDemo: boolean }>({ state: null, isDemo: false })
-  const [hydration, setHydration] = useState<'loading' | 'ready' | 'error'>('loading')
+  const [instant] = useState(openInstantly)
+  const [{ state, isDemo }, setAppData] = useState<{ state: AppState | null; isDemo: boolean }>(() =>
+    instant ? { state: instant.restored, isDemo: instant.isDemo } : { state: null, isDemo: false },
+  )
+  const [hydration, setHydration] = useState<Hydration>(instant ? 'syncing' : 'loading')
   const [hydrationAttempt, setHydrationAttempt] = useState(0)
   const [hydrationError, setHydrationError] = useState('')
   const lastPersistedRef = useRef<AppState | null>(null)
+  // The state the planner opened with (or last took from another tab). While
+  // syncing, anything else on screen is a change the user made.
+  const baselineRef = useRef<AppState | null>(instant?.restored ?? null)
+  // A newer IndexedDB copy to keep before saves resume (settling).
+  const keepCopyRef = useRef<AppState | null>(null)
+  // Catch-up summary for a swap to the newer copy, shown once it is applied.
+  const swapToastRef = useRef<string | null>(null)
+  // Changes made while syncing that could not be saved normally.
+  const unsavedRef = useRef<AppState | null>(null)
+  const holdingRef = useRef(instant !== null)
+
+  // Never let changes made during the background check vanish: if that check
+  // fails or must start over, keep them as a recovery copy beside the
+  // untouched saved copies.
+  useEffect(() => {
+    holdingRef.current = hydration === 'syncing' || hydration === 'settling'
+    const unsaved = unsavedRef.current
+    if (!unsaved) return
+    unsavedRef.current = null
+    keepUnsavedForRecovery(unsaved)
+  }, [hydration, state])
 
   useEffect(() => {
+    const message = instant?.catchUpMessage
+    if (!message) return
+    const t = window.setTimeout(() => showToast({ message, duration: 6000 }), 0)
+    return () => window.clearTimeout(t)
+  }, [instant])
+
+  // Background check of IndexedDB after an instant open. Saves are held until
+  // it settles, so neither store is written before both have been read.
+  useEffect(() => {
+    if (!instant) return
+    let active = true
+    const stashEdits = (prev: { state: AppState | null; isDemo: boolean }) => {
+      if (prev.state && prev.state !== baselineRef.current) unsavedRef.current = prev.state
+    }
+    reconcileInstantSnapshot().then((outcome) => {
+      if (!active) return
+      if (outcome.kind === 'keep') {
+        setHydration('ready')
+        return
+      }
+      if (outcome.kind === 'recheck') {
+        // Local storage was emptied or damaged meanwhile (e.g. a reset in
+        // another tab). Decide again with the full blocking load.
+        setAppData((prev) => {
+          stashEdits(prev)
+          return { state: null, isDemo: false }
+        })
+        setHydration('loading')
+        setHydrationAttempt((n) => n + 1)
+        return
+      }
+      const newer = outcome.state
+      const restored = restoreSnapshot(newer)
+      setAppData((prev) => {
+        // Decided inside the updater so an edit still being rendered counts.
+        if (prev.state !== baselineRef.current) {
+          keepCopyRef.current = newer
+          swapToastRef.current = null
+          return prev
+        }
+        keepCopyRef.current = null
+        swapToastRef.current = restored.catchUpMessage
+        baselineRef.current = restored.state
+        return { state: restored.state, isDemo: newer.profile.displayName === 'Demo User' }
+      })
+      setHydration('settling')
+    }).catch((error: unknown) => {
+      if (!active) return
+      setAppData((prev) => {
+        stashEdits(prev)
+        return prev
+      })
+      setHydrationError(error instanceof Error ? error.message : 'Please reopen this page after browser storage is available.')
+      setHydration('error')
+    })
+    return () => { active = false }
+  }, [instant])
+
+  // The user changed something before a newer IndexedDB copy turned up. Keep
+  // what they see, keep the newer copy for recovery, and only then save.
+  useEffect(() => {
+    if (hydration !== 'settling') return
+    const keep = keepCopyRef.current
+    let active = true
+    // No copy to keep means we swapped to the newer copy; saves then resume
+    // and write it to both stores.
+    ;(keep ? keepCopyForRecovery(keep) : Promise.resolve()).then(() => {
+      if (!active) return
+      keepCopyRef.current = null
+      setHydration('ready')
+      if (!keep) {
+        const message = swapToastRef.current
+        swapToastRef.current = null
+        if (message) showToast({ message, duration: 6000 })
+        return
+      }
+      showToast({
+        message: 'A newer saved copy turned up after you started editing. Your edits are kept, and so is that copy.',
+        duration: 20_000,
+        action: {
+          label: 'Download that copy',
+          onClick: () => {
+            const url = URL.createObjectURL(new Blob([buildBackupJson(keep)], { type: 'application/json' }))
+            const a = document.createElement('a')
+            a.href = url
+            a.download = backupFilename().replace('.json', '-newer-copy.json')
+            a.click()
+            setTimeout(() => URL.revokeObjectURL(url), 1000)
+          },
+        },
+      })
+    }).catch((error: unknown) => {
+      if (!active) return
+      setAppData((prev) => {
+        if (prev.state && prev.state !== baselineRef.current) unsavedRef.current = prev.state
+        return prev
+      })
+      setHydrationError(error instanceof Error ? error.message : 'A newer saved copy could not be kept.')
+      setHydration('error')
+    })
+    return () => { active = false }
+  }, [hydration])
+
+  useEffect(() => {
+    // The first attempt was already handled by the instant open.
+    if (hydrationAttempt === 0 && instant) return
     let active = true
     loadStateAsync().then((loaded) => {
       if (!active) return
@@ -105,7 +282,7 @@ export default function App() {
       }
     })
     return () => { active = false }
-  }, [hydrationAttempt])
+  }, [hydrationAttempt, instant])
 
   // Re-run catch-up if the tab stays open across a calendar-day boundary or
   // becomes visible again after being hidden — paydays / Jan 1 grants /
@@ -190,6 +367,13 @@ export default function App() {
             JSON.stringify(migrated.plannedVacations) &&
           JSON.stringify(prev.state.bankHoursLog) === JSON.stringify(migrated.bankHoursLog)
         if (same) return prev
+        // While saves are held, a snapshot from another tab is not a change
+        // made here; and a change made here, not yet saved, must not vanish
+        // under it, so it is kept for recovery.
+        if (holdingRef.current) {
+          if (prev.state !== baselineRef.current) unsavedRef.current = prev.state
+          baselineRef.current = migrated
+        }
         // Point lastPersistedRef at the incoming snapshot so the save effect
         // does NOT write it straight back (which would re-stamp savedAt and
         // start a localStorage→IDB ping-pong between the two tabs).
@@ -641,7 +825,7 @@ export default function App() {
 
   // Do not offer setup or editable stale data until both persistent stores
   // have been checked. A failed read must never look like a new account.
-  if (hydration !== 'ready') {
+  if (hydration === 'loading' || hydration === 'error') {
     return (
       <main className="min-h-screen flex items-center justify-center p-6 bg-slate-950 text-slate-100">
         {/* While loading, the card fades in only after a short delay: most
@@ -652,7 +836,7 @@ export default function App() {
           <p className="mt-3 text-sm leading-relaxed text-slate-300">
             {hydration === 'loading' ? 'Checking both saved copies before opening your planner.' : `We couldn’t safely open your saved data. Your existing records have been left in place. ${hydrationError}`}
           </p>
-          {hydration === 'error' && <button className="mt-5 rounded-lg bg-cyan-700 px-4 py-2 font-medium focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-cyan-300" onClick={() => { setHydration('loading'); setHydrationAttempt(n => n + 1) }}>Try again</button>}
+          {hydration === 'error' && <button className="mt-5 rounded-lg bg-cyan-700 px-4 py-2 font-medium focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-cyan-300" onClick={() => { setAppData({ state: null, isDemo: false }); setHydration('loading'); setHydrationAttempt(n => n + 1) }}>Try again</button>}
         </section>
       </main>
     )

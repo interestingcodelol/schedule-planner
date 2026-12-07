@@ -8,6 +8,13 @@ import type { AppState } from '../../lib/types'
 const storage = vi.hoisted(() => ({ load: vi.fn(), save: vi.fn(), subscribe: vi.fn() }))
 vi.mock('../../lib/storage', () => ({
   CURRENT_VERSION: 2,
+  // No usable local copy: these tests cover the blocking two-store load.
+  loadInstantSnapshot: () => null,
+  reconcileInstantSnapshot: vi.fn(),
+  keepCopyForRecovery: vi.fn(),
+  keepUnsavedForRecovery: vi.fn(),
+  buildBackupJson: vi.fn(),
+  backupFilename: vi.fn(),
   loadStateAsync: storage.load,
   saveState: storage.save,
   clearState: vi.fn(),
