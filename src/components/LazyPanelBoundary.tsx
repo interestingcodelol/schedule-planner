@@ -7,7 +7,8 @@ type Props = {
   /** Called when the notice is dismissed; close the panel here. */
   onDismiss?: () => void
   /** When this value changes (for example the panel is opened again), the
-   *  boundary clears and tries the panel again. */
+   *  boundary clears and renders the panel again; a panel made with
+   *  lazyWithRetry then downloads its code again. */
   resetKey?: unknown
 }
 type State = { error: Error | null; dismissed: boolean }

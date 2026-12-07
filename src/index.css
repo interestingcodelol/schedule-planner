@@ -62,6 +62,11 @@ body {
     transparent
   );
 }
+/* The mask would also clip the focus ring drawn outside the row, so a
+ * keyboard user sees the whole row, ring included, while it has focus. */
+.scroll-fade-x:focus-visible {
+  mask-image: none;
+}
 
 /* Glass card effect */
 .glass-card {

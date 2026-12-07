@@ -191,11 +191,13 @@ export function ForecastChart({
   const gradId = `forecastGrad-${accentRgb.replace(/[^0-9]/g, '')}`
 
   return (
-    <div className={`px-3 pb-1 ${fill ? 'lg:flex-1 lg:min-h-0 flex flex-col' : ''}`}>
+    <div
+      className={`px-3 pb-1 ${fill ? 'lg:flex-1 lg:min-h-0 flex flex-col lg:justify-center' : ''}`}
+    >
       <div
         ref={boxRef}
         data-testid="forecast-chart-box"
-        className={`relative w-full h-36 ${fill ? 'lg:h-auto lg:flex-1 lg:min-h-28' : ''}`}
+        className={`relative w-full h-36 ${fill ? 'lg:h-auto lg:flex-1 lg:min-h-28 lg:max-h-80' : ''}`}
       >
         <svg
           ref={svgRef}

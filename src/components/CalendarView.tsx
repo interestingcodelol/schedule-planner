@@ -1,6 +1,6 @@
 import { getNowInZone } from '../lib/timeUtils'
 import { countWorkDays } from '../lib/projection'
-import { lazy, Suspense, useMemo, useState, useRef, useEffect } from 'react'
+import { Suspense, useMemo, useState, useRef, useEffect } from 'react'
 import {
   addMonths,
   subMonths,
@@ -24,12 +24,13 @@ import { subscribeToCalendarNav } from '../lib/calendarNav'
 import { showToast } from '../lib/toastBus'
 import { whenIdle } from '../lib/whenIdle'
 import { LazyPanelBoundary } from './LazyPanelBoundary'
+import { lazyWithRetry } from '../lib/lazyWithRetry'
 
 // The day editor opens only on a click, so it stays out of the first-paint
 // bundle. It is fetched as soon as the browser is idle, so the first click
 // normally finds it already loaded.
 const loadDayPopover = () => import('./DayPopover')
-const DayPopover = lazy(() => loadDayPopover().then((m) => ({ default: m.DayPopover })))
+const DayPopover = lazyWithRetry(() => loadDayPopover().then((m) => ({ default: m.DayPopover })))
 
 export function CalendarView() {
   const {
@@ -48,7 +49,7 @@ export function CalendarView() {
   useEffect(
     () =>
       whenIdle(() => {
-        // A failed preload is harmless: lazy() fetches again when the editor opens.
+        // A failed preload is harmless: the editor fetches again when it opens.
         loadDayPopover().catch(() => {})
       }),
     [],

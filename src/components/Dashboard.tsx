@@ -1,4 +1,4 @@
-import { lazy, Suspense, useMemo, useState } from 'react'
+import { Suspense, useMemo, useState } from 'react'
 import {
   Settings,
   HelpCircle,
@@ -21,17 +21,21 @@ import { BalanceForecast } from './BalanceForecast'
 import { InlineToast } from './Toast'
 import { BackupNag } from './BackupNag'
 import { LazyPanelBoundary } from './LazyPanelBoundary'
+import { lazyWithRetry } from '../lib/lazyWithRetry'
 
 // Lazy-loaded: not needed for first paint (a modal, the tour, and the chat
-// panel), so they're code-split out of the initial bundle.
-const SettingsModal = lazy(() =>
+// panel), so they're code-split out of the initial bundle. A failed download
+// is retried the next time the panel opens.
+const SettingsModal = lazyWithRetry(() =>
   import('./SettingsModal').then((m) => ({ default: m.SettingsModal })),
 )
-const GuidedTour = lazy(() => import('./GuidedTour').then((m) => ({ default: m.GuidedTour })))
-const ChatAssistant = lazy(() =>
+const GuidedTour = lazyWithRetry(() =>
+  import('./GuidedTour').then((m) => ({ default: m.GuidedTour })),
+)
+const ChatAssistant = lazyWithRetry(() =>
   import('./ChatAssistant').then((m) => ({ default: m.ChatAssistant })),
 )
-const WhatsNew = lazy(() => import('./WhatsNew').then((m) => ({ default: m.WhatsNew })))
+const WhatsNew = lazyWithRetry(() => import('./WhatsNew').then((m) => ({ default: m.WhatsNew })))
 
 export function Dashboard() {
   const { state, setShowTour, isDemo, resetToSetup } = useAppState()
