@@ -141,27 +141,62 @@ export type ScheduledDeduction = {
  * over the original workdays; skipping a logged day must not redistribute its
  * share onto the remaining scheduled days.
  */
+type WorkDay = { readonly time: number; readonly iso: string }
+
+/** Work days of a date range, by the policy's work week and holiday rules.
+ *  A projection expands every planned entry this way, and screens run many
+ *  projections per render (one per calendar cell, two per trip for the
+ *  Upcoming badge), so expansions are cached. The key is exactly what the
+ *  answer depends on: the work week, the holiday rules and the two dates.
+ *  Entries are frozen and callers get fresh Date objects, so a cached answer
+ *  can never be changed from outside. */
+const workDayCache = new Map<string, Map<string, readonly WorkDay[]>>()
+const WORK_DAY_CACHE_POLICIES = 8
+const WORK_DAY_CACHE_RANGES = 4000
+
+function workDayExpander(policy: PolicyConfig): (entry: PlannedVacation) => readonly WorkDay[] {
+  const policyKey = JSON.stringify([policy.workDaysPerWeek, policy.holidays])
+  let ranges = workDayCache.get(policyKey)
+  if (!ranges) {
+    if (workDayCache.size >= WORK_DAY_CACHE_POLICIES) workDayCache.clear()
+    ranges = new Map()
+    workDayCache.set(policyKey, ranges)
+  }
+  const cache = ranges
+  const holidayCache = new Map<number, Date[]>()
+  return (entry) => {
+    const rangeKey = `${entry.startDate}|${entry.endDate}`
+    const hit = cache.get(rangeKey)
+    if (hit) return hit
+    const start = parseISO(entry.startDate)
+    const end = parseISO(entry.endDate)
+    const days = isAfter(start, end)
+      ? []
+      : eachDayOfInterval({ start, end })
+        .filter((day) => {
+          const year = day.getFullYear()
+          if (!holidayCache.has(year)) {
+            holidayCache.set(year, computeHolidayDates(policy, year))
+          }
+          return isWorkDay(day, policy, holidayCache.get(year)!)
+        })
+        .map((day) => Object.freeze({ time: day.getTime(), iso: format(day, 'yyyy-MM-dd') }))
+    const frozen = Object.freeze(days)
+    if (cache.size >= WORK_DAY_CACHE_RANGES) cache.clear()
+    cache.set(rangeKey, frozen)
+    return frozen
+  }
+}
+
 export function getScheduledDeductions(
   state: AppState,
   through: Date,
 ): ScheduledDeduction[] {
-  const holidayCache = new Map<number, Date[]>()
-  const workDaysFor = (entry: PlannedVacation): Date[] => {
-    const start = parseISO(entry.startDate)
-    const end = parseISO(entry.endDate)
-    if (isAfter(start, end)) return []
-    return eachDayOfInterval({ start, end }).filter((day) => {
-      const year = day.getFullYear()
-      if (!holidayCache.has(year)) {
-        holidayCache.set(year, computeHolidayDates(state.policy, year))
-      }
-      return isWorkDay(day, state.policy, holidayCache.get(year)!)
-    })
-  }
+  const workDaysFor = workDayExpander(state.policy)
   const loggedDates = new Set<string>()
   for (const entry of state.plannedVacations) {
     if (entry.kind !== 'logged_past') continue
-    for (const day of workDaysFor(entry)) loggedDates.add(format(day, 'yyyy-MM-dd'))
+    for (const day of workDaysFor(entry)) loggedDates.add(day.iso)
   }
 
   const deductions: ScheduledDeduction[] = []
@@ -171,16 +206,15 @@ export function getScheduledDeductions(
     const hours = resolveDeductHours(vacation, state.policy.hoursPerWorkDay, workDays.length)
     const appliedDates = new Set((vacation.appliedDeductions ?? []).map((d) => d.date))
     for (let index = 0; index < workDays.length; index++) {
-      const date = workDays[index]
-      if (isAfter(date, through)) break
-      const dateIso = format(date, 'yyyy-MM-dd')
+      const { time, iso: dateIso } = workDays[index]
+      if (time > through.getTime()) break
       if (loggedDates.has(dateIso) || appliedDates.has(dateIso)) continue
       // Allocate an entry total in hundredths, keeping the exact total even
       // when each day is booked in a separate session (e.g. 1h over 3 days).
       const dayHours = vacation.actualHoursUsed === undefined
         ? hours
         : r2((index + 1) * hours) - r2(index * hours)
-      deductions.push({ date, hours: r2(dayHours), vacation })
+      deductions.push({ date: new Date(time), hours: r2(dayHours), vacation })
     }
   }
   // Stable ordering also matches projections/catch-up for multiple entries
@@ -1102,6 +1136,30 @@ export type TripImpact = {
   bankAfterTrip: number
 }
 
+function tripItselfImpact(state: AppState, proposedTrip: PlannedVacation) {
+  const tripEnd = parseISO(proposedTrip.endDate)
+  const stateWithTrip: AppState = {
+    ...state,
+    plannedVacations: [...state.plannedVacations, proposedTrip],
+  }
+  const baselineThruEnd = projectBalance(state, tripEnd)
+  const withTripThruEnd = projectBalance(stateWithTrip, tripEnd)
+  const tripItselfShortfall = Math.max(
+    0,
+    withTripThruEnd.shortfall - baselineThruEnd.shortfall,
+  )
+  return { stateWithTrip, withTripThruEnd, tripItselfShortfall }
+}
+
+/**
+ * Just `analyzeTripImpact(...).tripItselfShortfall`: the hours the trip
+ * itself is short through its own last day. Runs two projections instead of
+ * five, for callers (like the Upcoming badge) that check every trip.
+ */
+export function tripItselfShortfall(state: AppState, proposedTrip: PlannedVacation): number {
+  return tripItselfImpact(state, proposedTrip).tripItselfShortfall
+}
+
 /**
  * Compute the additional shortfall a hypothetical trip would add to the
  * user's plan. Splits the answer into trip-itself vs. downstream so the UI
@@ -1119,19 +1177,7 @@ export function analyzeTripImpact(
   horizon: Date,
 ): TripImpact {
   const tripStart = parseISO(proposedTrip.startDate)
-  const tripEnd = parseISO(proposedTrip.endDate)
-
-  const stateWithTrip: AppState = {
-    ...state,
-    plannedVacations: [...state.plannedVacations, proposedTrip],
-  }
-
-  const baselineThruEnd = projectBalance(state, tripEnd)
-  const withTripThruEnd = projectBalance(stateWithTrip, tripEnd)
-  const tripItselfShortfall = Math.max(
-    0,
-    withTripThruEnd.shortfall - baselineThruEnd.shortfall,
-  )
+  const { stateWithTrip, withTripThruEnd, tripItselfShortfall } = tripItselfImpact(state, proposedTrip)
 
   const baselineHorizon = projectBalance(state, horizon)
   const withTripHorizon = projectBalance(stateWithTrip, horizon)

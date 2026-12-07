@@ -59,13 +59,15 @@ type ZonedNow = {
   day: number
 }
 
-/**
- * Read "now" in a specific IANA timezone via Intl.DateTimeFormat. Falls back
- * to local time if the zone name is invalid.
- */
-export function getNowInZone(timezone: string, now: Date = new Date()): ZonedNow {
-  try {
-    const fmt = new Intl.DateTimeFormat('en-US', {
+/** Building an Intl.DateTimeFormat is far slower than using one, and every
+ *  calendar cell and projection asks for "today", so keep one per zone.
+ *  An invalid zone throws here and is never cached. */
+const zonedFormatters = new Map<string, Intl.DateTimeFormat>()
+
+function zonedFormatter(timezone: string): Intl.DateTimeFormat {
+  let fmt = zonedFormatters.get(timezone)
+  if (!fmt) {
+    fmt = new Intl.DateTimeFormat('en-US', {
       timeZone: timezone,
       year: 'numeric',
       month: '2-digit',
@@ -74,7 +76,18 @@ export function getNowInZone(timezone: string, now: Date = new Date()): ZonedNow
       minute: '2-digit',
       hour12: false,
     })
-    const parts = fmt.formatToParts(now)
+    zonedFormatters.set(timezone, fmt)
+  }
+  return fmt
+}
+
+/**
+ * Read "now" in a specific IANA timezone via Intl.DateTimeFormat. Falls back
+ * to local time if the zone name is invalid.
+ */
+export function getNowInZone(timezone: string, now: Date = new Date()): ZonedNow {
+  try {
+    const parts = zonedFormatter(timezone).formatToParts(now)
     const get = (type: string) => parts.find((p) => p.type === type)?.value ?? '0'
     let hour = parseInt(get('hour'), 10)
     if (hour === 24) hour = 0

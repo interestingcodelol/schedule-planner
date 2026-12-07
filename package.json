@@ -13,7 +13,8 @@
     "format": "prettier --write \"src/**/*.{ts,tsx,css}\"",
     "typecheck": "tsc -b --noEmit",
     "test:visual": "playwright test",
-    "test:move": "node e2e-move/build.mjs && playwright test --config playwright.move.config.ts"
+    "test:move": "node e2e-move/build.mjs && playwright test --config playwright.move.config.ts",
+    "bench:move": "node e2e-move/timing.mjs"
   },
   "dependencies": {
     "date-fns": "^4.1.0",
