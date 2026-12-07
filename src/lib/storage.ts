@@ -192,6 +192,129 @@ async function loadStateForHydration(): Promise<AppState | null> {
   return promoted
 }
 
+/** A local snapshot the planner can open from before IndexedDB is read. */
+export interface InstantSnapshot {
+  state: AppState
+  /** The exact bytes it was parsed from, to tell later whether they changed. */
+  raw: string
+}
+
+/** Opening a saved planner must not wait for IndexedDB. Every save writes the
+ * localStorage copy first, synchronously, so it is normally the newest copy.
+ * Return it only when it is readable, plausible and of a supported version.
+ * Anything else (empty, corrupt, newer schema, storage blocked, a pre-v2
+ * planner still to migrate) returns null so loadStateAsync decides with both
+ * stores, as before. Pure: no toast, no write. */
+export function loadInstantSnapshot(): InstantSnapshot | null {
+  let raw: string | null
+  try {
+    raw = localStorage.getItem(STORAGE_KEY)
+  } catch {
+    return null
+  }
+  if (!raw) return null
+  let parsed: unknown
+  try {
+    parsed = JSON.parse(raw)
+  } catch {
+    return null
+  }
+  if (hasUnsupportedVersion(parsed) || !isPlausibleAppState(parsed)) return null
+  return { state: parsed, raw }
+}
+
+/** What the background check of IndexedDB found after an instant open.
+ *  - keep: the opened copy (or a newer local one another tab wrote since) is
+ *    the newest; nothing to swap.
+ *  - newer: IndexedDB holds a strictly newer valid copy than localStorage.
+ *  - recheck: localStorage was emptied or damaged meanwhile (for example a
+ *    reset in another tab); decide again with the full blocking load. */
+export type InstantReconcile =
+  | { kind: 'keep' }
+  | { kind: 'newer'; state: AppState }
+  | { kind: 'local-changed'; state: AppState }
+  | { kind: 'recheck' }
+
+/** The arbitration loadStateAsync does, run after the planner is already on
+ * screen. It never writes the active records: the caller holds every save
+ * until this settles, so neither store can be overwritten before both were
+ * read. It keeps the existing safety branches: a newer-schema copy in either
+ * store refuses, an unreadable IndexedDB record is preserved for recovery
+ * before anything can replace it, and a failed read is an error, not "empty". */
+export async function reconcileInstantSnapshot(openedRaw: string): Promise<InstantReconcile> {
+  let idbRaw: AppState | null
+  try {
+    idbRaw = await loadStateFromIdb()
+  } catch {
+    throw new StorageRecoveryError('The browser database could not be read. Close other Schedule Planner tabs, then retry loading your data.')
+  }
+  const localRaw = readLocalForHydration(STORAGE_KEY)
+  if (hasUnsupportedVersion(idbRaw) || hasUnsupportedStoredVersion(localRaw)) {
+    throw new StorageRecoveryError('Saved data was created by a newer Schedule Planner version. Update the app before loading it.')
+  }
+  // Read the current local copy, not the one we opened: another tab may have
+  // saved (or reset) while IndexedDB was being read.
+  let localState: AppState | null = null
+  if (localRaw) {
+    try {
+      const parsed: unknown = JSON.parse(localRaw)
+      if (isPlausibleAppState(parsed)) localState = parsed
+    } catch {
+      /* handled as recheck below */
+    }
+  }
+  if (!localState) return { kind: 'recheck' }
+  const idbState = idbRaw && isPlausibleAppState(idbRaw) ? idbRaw : null
+  if (idbRaw !== null && !idbState) {
+    // The next save replaces this record; keep its exact contents first.
+    try {
+      await preserveStateForRecoveryInIdb(idbRaw)
+    } catch {
+      throw new StorageRecoveryError('An unreadable saved copy could not be preserved. Free browser storage, then retry; your original data is unchanged.')
+    }
+  }
+  if (idbState && (idbState.savedAt ?? 0) > (localState.savedAt ?? 0)) {
+    return { kind: 'newer', state: idbState }
+  }
+  // Another tab saved while IndexedDB was being read. Its storage event may
+  // not have arrived yet, so hand that copy over rather than let the first
+  // save here replace it unseen.
+  if (localRaw !== openedRaw) return { kind: 'local-changed', state: localState }
+  return { kind: 'keep' }
+}
+
+/** Keep a valid copy the planner is not going to use (a newer IndexedDB copy
+ * found after the user had already changed something) before the next save
+ * replaces it. Rejects if it could not be kept, so the caller stops saving. */
+export async function keepCopyForRecovery(state: AppState): Promise<void> {
+  try {
+    await preserveStateForRecoveryInIdb(state)
+  } catch {
+    throw new StorageRecoveryError('A newer saved copy could not be kept. Free browser storage, then retry; your saved data is unchanged.')
+  }
+}
+
+/** Keep an in-memory planner that could not be saved normally (the
+ * background check failed after the user changed something) beside the
+ * untouched saved copies. The localStorage copy is written synchronously
+ * (before the first await), so it also works from a pagehide handler. A full
+ * localStorage, the usual reason the stores diverge, falls back to an
+ * IndexedDB recovery record. Resolves false only if neither store took it. */
+export async function keepUnsavedForRecovery(state: AppState): Promise<boolean> {
+  const snapshot = { ...state, version: CURRENT_VERSION }
+  try {
+    preserveLocalForRecovery(JSON.stringify(snapshot))
+    return true
+  } catch {
+    try {
+      await preserveStateForRecoveryInIdb(snapshot)
+      return true
+    } catch {
+      return false
+    }
+  }
+}
+
 function hasUnsupportedVersion(value: unknown): boolean {
   return !!value && typeof value === 'object' &&
     typeof (value as { version?: unknown }).version === 'number' &&

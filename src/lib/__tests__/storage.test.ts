@@ -33,8 +33,8 @@ vi.mock('../indexedDb', () => ({
 }))
 
 // Imported after the mock is registered.
-import { saveState, loadState, loadStateAsync, clearState, subscribeToCrossTabUpdates, CURRENT_VERSION, StorageRecoveryError } from '../storage'
-import { hasV2MigrationInIdb, preserveStateForRecoveryInIdb, saveStateToIdb } from '../indexedDb'
+import { saveState, loadState, loadStateAsync, clearState, subscribeToCrossTabUpdates, CURRENT_VERSION, StorageRecoveryError, loadInstantSnapshot, reconcileInstantSnapshot, keepCopyForRecovery, keepUnsavedForRecovery } from '../storage'
+import { hasV2MigrationInIdb, preserveStateForRecoveryInIdb, saveStateToIdb, loadStateFromIdb } from '../indexedDb'
 
 const STORAGE_KEY = 'schedule-planner-state-v2'
 const LEGACY_KEY = 'schedule-planner-state-v1'
@@ -77,6 +77,11 @@ function putLocal(savedAt: number, marker: number): void {
   const s = makeState(savedAt)
   s.profile.currentVacationHours = marker
   localStorage.setItem(STORAGE_KEY, JSON.stringify(s))
+}
+
+/** The exact local bytes an instant open would have started from. */
+function opened(): string {
+  return localStorage.getItem(STORAGE_KEY)!
 }
 
 function putIdb(savedAt: number, marker: number): void {
@@ -471,5 +476,147 @@ describe('v2 migration and stale-tab isolation', () => {
     localStorage.setItem(LEGACY_KEY, JSON.stringify(legacy(9999, 99)))
     await expect(loadStateAsync()).rejects.toBeInstanceOf(StorageRecoveryError)
     expect(localStorage.getItem(STORAGE_KEY)).toBe('{broken')
+  })
+})
+
+describe('instant open from the local copy', () => {
+  it('opens a valid local copy synchronously, without touching IndexedDB', () => {
+    vi.mocked(loadStateFromIdb).mockClear()
+    putLocal(500, 21)
+    const snapshot = loadInstantSnapshot()
+    expect(snapshot?.state.profile.currentVacationHours).toBe(21)
+    expect(snapshot?.raw).toBe(localStorage.getItem(STORAGE_KEY))
+    expect(loadStateFromIdb).not.toHaveBeenCalled()
+  })
+
+  it('falls back to the blocking load for an empty, corrupt, newer-schema or pre-v2 local copy', () => {
+    expect(loadInstantSnapshot()).toBeNull()
+    localStorage.setItem(STORAGE_KEY, '{broken')
+    expect(loadInstantSnapshot()).toBeNull()
+    expect(localStorage.getItem(STORAGE_KEY)).toBe('{broken')
+    localStorage.setItem(STORAGE_KEY, JSON.stringify({ ...makeState(1), version: CURRENT_VERSION + 1 }))
+    expect(loadInstantSnapshot()).toBeNull()
+    localStorage.removeItem(STORAGE_KEY)
+    localStorage.setItem(LEGACY_KEY, JSON.stringify({ ...makeState(1), version: 1 }))
+    expect(loadInstantSnapshot()).toBeNull()
+  })
+
+  it('falls back to the blocking load when localStorage cannot be read', () => {
+    const getItem = vi.spyOn(Storage.prototype, 'getItem').mockImplementation(() => {
+      throw new DOMException('blocked', 'SecurityError')
+    })
+    expect(loadInstantSnapshot()).toBeNull()
+    getItem.mockRestore()
+  })
+})
+
+describe('background reconcile after an instant open', () => {
+  beforeEach(() => {
+    vi.mocked(saveStateToIdb).mockClear()
+    vi.mocked(preserveStateForRecoveryInIdb).mockClear()
+  })
+
+  it('keeps the local copy when IndexedDB is missing, older or equal, and writes nothing', async () => {
+    putLocal(500, 1)
+    expect(await reconcileInstantSnapshot(opened())).toEqual({ kind: 'keep' })
+    putIdb(400, 2)
+    expect(await reconcileInstantSnapshot(opened())).toEqual({ kind: 'keep' })
+    putIdb(500, 3)
+    expect(await reconcileInstantSnapshot(opened())).toEqual({ kind: 'keep' })
+    expect(saveStateToIdb).not.toHaveBeenCalled()
+    expect(idbValue?.profile.currentVacationHours).toBe(3)
+  })
+
+  it('reports a strictly newer IndexedDB copy without writing either store', async () => {
+    putLocal(500, 1)
+    putIdb(900, 2)
+    const localBefore = localStorage.getItem(STORAGE_KEY)
+    const outcome = await reconcileInstantSnapshot(opened())
+    expect(outcome.kind).toBe('newer')
+    expect(outcome.kind === 'newer' && outcome.state.profile.currentVacationHours).toBe(2)
+    expect(localStorage.getItem(STORAGE_KEY)).toBe(localBefore)
+    expect(saveStateToIdb).not.toHaveBeenCalled()
+  })
+
+  it('hands over a copy another tab saved during the read, even before its storage event arrives', async () => {
+    putLocal(500, 1)
+    putIdb(700, 2)
+    const openedRaw = opened()
+    vi.mocked(loadStateFromIdb).mockImplementationOnce(async () => {
+      putLocal(800, 3) // another tab saved meanwhile
+      return idbValue
+    })
+    const outcome = await reconcileInstantSnapshot(openedRaw)
+    expect(outcome.kind).toBe('local-changed')
+    expect(outcome.kind === 'local-changed' && outcome.state.profile.currentVacationHours).toBe(3)
+    expect(saveStateToIdb).not.toHaveBeenCalled()
+  })
+
+  it('asks for the blocking load again when the local copy disappears during the read', async () => {
+    putLocal(500, 1)
+    putIdb(400, 2)
+    const openedRaw = opened()
+    vi.mocked(loadStateFromIdb).mockImplementationOnce(async () => {
+      localStorage.removeItem(STORAGE_KEY) // e.g. a reset in another tab
+      return idbValue
+    })
+    expect(await reconcileInstantSnapshot(openedRaw)).toEqual({ kind: 'recheck' })
+  })
+
+  it('preserves an unreadable IndexedDB record before saves may replace it', async () => {
+    putLocal(500, 1)
+    const broken = { ...makeState(900), policy: {} }
+    idbValue = broken as AppState
+    expect(await reconcileInstantSnapshot(opened())).toEqual({ kind: 'keep' })
+    expect(idbRecoveryValues).toEqual([broken])
+  })
+
+  it('fails safely when an unreadable IndexedDB record cannot be preserved', async () => {
+    putLocal(500, 1)
+    idbValue = { ...makeState(900), policy: {} } as AppState
+    vi.mocked(preserveStateForRecoveryInIdb).mockRejectedValueOnce(new Error('quota'))
+    await expect(reconcileInstantSnapshot(opened())).rejects.toBeInstanceOf(StorageRecoveryError)
+  })
+
+  it('still refuses a newer-schema IndexedDB copy, leaving both stores untouched', async () => {
+    putLocal(500, 1)
+    const future = { ...makeState(900), version: CURRENT_VERSION + 1 }
+    idbValue = future as AppState
+    const localBefore = localStorage.getItem(STORAGE_KEY)
+    await expect(reconcileInstantSnapshot(opened())).rejects.toThrow(/newer Schedule Planner version/)
+    expect(idbValue).toBe(future)
+    expect(localStorage.getItem(STORAGE_KEY)).toBe(localBefore)
+    expect(saveStateToIdb).not.toHaveBeenCalled()
+  })
+
+  it('treats an IndexedDB read failure as an error, not as an empty store', async () => {
+    putLocal(500, 1)
+    idbReadError = true
+    await expect(reconcileInstantSnapshot(opened())).rejects.toBeInstanceOf(StorageRecoveryError)
+  })
+
+  it('keeps a declined newer copy and unsaved edits as recovery copies', async () => {
+    await keepCopyForRecovery(makeState(900))
+    expect(idbRecoveryValues).toHaveLength(1)
+    vi.mocked(preserveStateForRecoveryInIdb).mockRejectedValueOnce(new Error('quota'))
+    await expect(keepCopyForRecovery(makeState(901))).rejects.toBeInstanceOf(StorageRecoveryError)
+    const edited = makeState(500)
+    edited.profile.displayName = 'Unsaved edit'
+    expect(await keepUnsavedForRecovery(edited)).toBe(true)
+    const recoveryKey = Object.keys(localStorage).find((key) => key.startsWith(`${STORAGE_KEY}-recovery-`))
+    expect(JSON.parse(localStorage.getItem(recoveryKey!)!).profile.displayName).toBe('Unsaved edit')
+  })
+
+  it('keeps unsaved edits in IndexedDB when localStorage is full, and says so when neither store takes them', async () => {
+    const setItem = vi.spyOn(Storage.prototype, 'setItem').mockImplementation(() => {
+      throw new DOMException('full', 'QuotaExceededError')
+    })
+    const edited = makeState(500)
+    edited.profile.displayName = 'Unsaved edit'
+    expect(await keepUnsavedForRecovery(edited)).toBe(true)
+    expect((idbRecoveryValues.at(-1) as AppState).profile.displayName).toBe('Unsaved edit')
+    vi.mocked(preserveStateForRecoveryInIdb).mockRejectedValueOnce(new Error('full'))
+    expect(await keepUnsavedForRecovery(edited)).toBe(false)
+    setItem.mockRestore()
   })
 })
