@@ -1,10 +1,5 @@
-import { useMemo, useRef, useState } from 'react'
-import {
-  addMonths,
-  differenceInCalendarDays,
-  format,
-  startOfMonth,
-} from 'date-fns'
+import { useLayoutEffect, useMemo, useRef, useState } from 'react'
+import { addMonths, differenceInCalendarDays, format, startOfMonth } from 'date-fns'
 
 export type ThresholdLine = {
   /** Distinct key for React list rendering. */
@@ -32,19 +27,19 @@ type Props = {
   /** Optional second tooltip line for the hovered date. */
   tooltipSecondary?: (date: Date) => string | null
   ariaLabel: string
-  /** When true, the chart grows to fill its flex parent's height (the viewBox
-   *  height tracks the container's pixel aspect ratio so it scales uniformly —
-   *  no distortion). When false, it keeps a fixed compact aspect. */
+  /** When true, on large screens the chart grows to fill the rest of its
+   *  flex parent (the card is stretched to line up with the calendar). Below
+   *  that, and when false, it has a fixed height. */
   fill?: boolean
 }
 
-const W = 320
-const DEFAULT_H = 84
-const PAD_L = 6
-const PAD_R = 6
-const PAD_T = 8
-const PAD_B = 16
-const innerW = W - PAD_L - PAD_R
+// Size used before the first measurement, and where there is no layout
+// (unit tests).
+const FALLBACK = { w: 320, h: 144 }
+const PAD_L = 8
+const PAD_R = 8
+const PAD_T = 10
+const PAD_B = 22
 
 /**
  * Presentational sparkline shared by the vacation and sick forecasts: filled
@@ -65,14 +60,33 @@ export function ForecastChart({
   fill = false,
 }: Props) {
   const svgRef = useRef<SVGSVGElement>(null)
+  const boxRef = useRef<HTMLDivElement>(null)
   const [hoverDate, setHoverDate] = useState<Date | null>(null)
+  const [size, setSize] = useState(FALLBACK)
 
-  // Fixed, width-driven aspect (h-auto): the rendered height follows the card
-  // WIDTH, never the viewport height — so the sparkline can't balloon on a
-  // tall/fullscreen screen (that was the production bug). In fill mode the card
-  // stretches to sit flush with the calendar and the chart is centered in it,
-  // keeping the page short enough to avoid a scrollbar at maximized heights.
-  const H = DEFAULT_H
+  // The chart draws in real pixels at whatever size its box has, so text and
+  // strokes are the same size on a phone and on a wide screen, and in fill
+  // mode the drawing uses the whole card instead of floating in the middle of
+  // it. The box gets its size from CSS alone (a fixed height, or the space
+  // the stretched card has left over); the SVG is positioned inside it and
+  // adds no height of its own, so measuring can never make the page grow.
+  useLayoutEffect(() => {
+    const box = boxRef.current
+    if (!box || typeof ResizeObserver === 'undefined') return
+    const measure = () => {
+      const w = Math.round(box.clientWidth)
+      const h = Math.round(box.clientHeight)
+      if (w > 0 && h > 0) setSize((prev) => (prev.w === w && prev.h === h ? prev : { w, h }))
+    }
+    measure()
+    const observer = new ResizeObserver(measure)
+    observer.observe(box)
+    return () => observer.disconnect()
+  }, [])
+
+  const W = size.w
+  const H = size.h
+  const innerW = W - PAD_L - PAD_R
   const innerH = H - PAD_T - PAD_B
 
   const totalDaysInRange = Math.max(1, differenceInCalendarDays(rangeEnd, today))
@@ -102,7 +116,9 @@ export function ForecastChart({
   const yFor = (v: number) => PAD_T + innerH - (v / yRange) * innerH
 
   const linePath = samples
-    .map((s, i) => `${i === 0 ? 'M' : 'L'} ${xForDate(s.date).toFixed(2)} ${yFor(s.value).toFixed(2)}`)
+    .map(
+      (s, i) => `${i === 0 ? 'M' : 'L'} ${xForDate(s.date).toFixed(2)} ${yFor(s.value).toFixed(2)}`,
+    )
     .join(' ')
   const baselineY = yFor(0)
   const lastX = xForDate(samples[samples.length - 1].date)
@@ -153,13 +169,12 @@ export function ForecastChart({
       idx++
     }
     return ticks
-  }, [today, rangeEnd, totalDaysInRange])
+  }, [today, rangeEnd, totalDaysInRange, innerW])
 
   const hoverValue = hoverDate ? valueAt(hoverDate) : null
   const hoverX = hoverDate ? xForDate(hoverDate) : null
   const hoverY = hoverValue !== null ? yFor(hoverValue) : null
-  const tooltipLeftPct =
-    hoverX !== null ? Math.max(20, Math.min(80, (hoverX / W) * 100)) : 50
+  const tooltipLeftPct = hoverX !== null ? Math.max(20, Math.min(80, (hoverX / W) * 100)) : 50
   const secondary = hoverDate && tooltipSecondary ? tooltipSecondary(hoverDate) : null
 
   const onPointerMove = (e: React.PointerEvent<SVGSVGElement>) => {
@@ -176,12 +191,18 @@ export function ForecastChart({
   const gradId = `forecastGrad-${accentRgb.replace(/[^0-9]/g, '')}`
 
   return (
-    <div className={`px-3 pb-1 ${fill ? 'lg:flex-1 lg:min-h-0 flex flex-col justify-center' : ''}`}>
-      <div className="relative w-full">
+    <div
+      className={`px-3 pb-1 ${fill ? 'lg:flex-1 lg:min-h-0 flex flex-col lg:justify-center' : ''}`}
+    >
+      <div
+        ref={boxRef}
+        data-testid="forecast-chart-box"
+        className={`relative w-full h-36 ${fill ? 'lg:h-auto lg:flex-1 lg:min-h-28 lg:max-h-80' : ''}`}
+      >
         <svg
           ref={svgRef}
           viewBox={`0 0 ${W} ${H}`}
-          className="w-full h-auto cursor-crosshair touch-none text-gray-500 dark:text-gray-400"
+          className="absolute inset-0 w-full h-full cursor-crosshair touch-none text-gray-500 dark:text-gray-400"
           onPointerMove={onPointerMove}
           onPointerDown={onPointerMove}
           onPointerLeave={onPointerLeave}
@@ -201,8 +222,8 @@ export function ForecastChart({
               d={t.d}
               fill="none"
               stroke="rgb(148, 163, 184)"
-              strokeWidth="0.75"
-              strokeDasharray="2 3"
+              strokeWidth="1"
+              strokeDasharray="3 4"
               strokeOpacity="0.6"
             />
           ))}
@@ -212,7 +233,7 @@ export function ForecastChart({
             d={linePath}
             fill="none"
             stroke={`rgb(${accentRgb})`}
-            strokeWidth="1.6"
+            strokeWidth="2"
             strokeLinecap="round"
             strokeLinejoin="round"
           />
@@ -220,19 +241,19 @@ export function ForecastChart({
           <circle
             cx={firstX}
             cy={yFor(samples[0].value)}
-            r="2.25"
+            r="3"
             fill={`rgb(${accentRgb})`}
             stroke="white"
-            strokeWidth="1.25"
+            strokeWidth="1.5"
           />
 
           {monthTicks.map((t, i) => (
             <text
               key={i}
               x={t.x}
-              y={H - 4}
+              y={H - 6}
               textAnchor="middle"
-              fontSize="7.5"
+              fontSize="11"
               fill="currentColor"
               fillOpacity="0.5"
             >
@@ -249,15 +270,15 @@ export function ForecastChart({
                 y2={H - PAD_B}
                 stroke="currentColor"
                 strokeOpacity="0.4"
-                strokeDasharray="2 2"
+                strokeDasharray="3 3"
               />
               <circle
                 cx={hoverX}
                 cy={hoverY}
-                r="2.75"
+                r="3.5"
                 fill={`rgb(${accentRgb})`}
                 stroke="white"
-                strokeWidth="1.5"
+                strokeWidth="1.75"
               />
             </g>
           )}
@@ -269,17 +290,16 @@ export function ForecastChart({
             style={{ left: `${tooltipLeftPct}%`, top: 0 }}
           >
             <div className="flex items-baseline gap-1.5">
-              <span className="font-bold tabular-nums text-[13px]">
-                {formatValue(hoverValue)}
-              </span>
+              <span className="font-bold tabular-nums text-[13px]">{formatValue(hoverValue)}</span>
               <span className="text-gray-400 text-[10px]">
-                {format(hoverDate, hoverDate.getFullYear() !== today.getFullYear() ? 'MMM d, yyyy' : 'MMM d')}
+                {format(
+                  hoverDate,
+                  hoverDate.getFullYear() !== today.getFullYear() ? 'MMM d, yyyy' : 'MMM d',
+                )}
               </span>
             </div>
             {secondary && (
-              <div className="text-gray-400 text-[10px] tabular-nums mt-0.5">
-                {secondary}
-              </div>
+              <div className="text-gray-400 text-[10px] tabular-nums mt-0.5">{secondary}</div>
             )}
           </div>
         )}

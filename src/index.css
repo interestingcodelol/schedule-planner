@@ -44,6 +44,26 @@ body {
   display: none;
 }
 
+/* Fades the edge of a sideways-scrolling row that has more content beyond it
+ * (the component sets data-more-before / data-more-after). Wrapping rows never
+ * overflow, so they never get the attributes or the fade. No fade while the
+ * row has keyboard focus: the mask would clip the focus ring drawn outside it. */
+.scroll-fade-x:not(:focus-visible)[data-more-after] {
+  mask-image: linear-gradient(to right, #000 calc(100% - 2.5rem), transparent);
+}
+.scroll-fade-x:not(:focus-visible)[data-more-before] {
+  mask-image: linear-gradient(to right, transparent, #000 2.5rem);
+}
+.scroll-fade-x:not(:focus-visible)[data-more-before][data-more-after] {
+  mask-image: linear-gradient(
+    to right,
+    transparent,
+    #000 2.5rem,
+    #000 calc(100% - 2.5rem),
+    transparent
+  );
+}
+
 /* Glass card effect */
 .glass-card {
   @apply bg-white/80 dark:bg-gray-900/60 backdrop-blur-xl border border-gray-200/60 dark:border-gray-700/40 transition-shadow duration-200;

@@ -158,7 +158,7 @@ export function SetupWizard({ onComplete, onRestore }: Props) {
                 Browser-based PTO Planner
               </div>
               <h1 className="text-4xl font-bold tracking-tight gradient-text">Schedule Planner</h1>
-              <p className="text-gray-400 text-lg leading-relaxed max-w-md mx-auto">
+              <p className="text-gray-400 text-lg leading-relaxed max-w-md mx-auto text-balance">
                 Project your vacation accrual forward in time and plan time off against
                 that projection. All data stays in your browser.
               </p>
