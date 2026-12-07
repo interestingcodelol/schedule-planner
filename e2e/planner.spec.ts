@@ -305,10 +305,15 @@ test('viewport and accessible reflow audit', async ({ browser }, info) => {
       })
       await info.attach(`${size.name}-served-runtime`, { body: JSON.stringify(runtime), contentType: 'application/json' })
     }
-    expect(breakdownBounds!.x).toBeGreaterThanOrEqual(0)
-    expect(breakdownBounds!.y).toBeGreaterThanOrEqual(0)
-    expect(breakdownBounds!.x + breakdownBounds!.width).toBeLessThanOrEqual(size.width + 1)
-    expect(breakdownBounds!.y + breakdownBounds!.height).toBeLessThanOrEqual(size.height + 1)
+    // Re-read until the panel has finished opening and scrolling: a single
+    // boundingBox() right after the click can catch it mid-move.
+    await expect(async () => {
+      const settled = (await page.getByRole('table').locator('..').boundingBox())!
+      expect(settled.x).toBeGreaterThanOrEqual(0)
+      expect(settled.y).toBeGreaterThanOrEqual(0)
+      expect(settled.x + settled.width).toBeLessThanOrEqual(size.width + 1)
+      expect(settled.y + settled.height).toBeLessThanOrEqual(size.height + 1)
+    }).toPass({ timeout: 2000 })
     const breakdown = page.getByRole('region', { name: 'Balance breakdown', exact: true })
     await expect(breakdown).toHaveAttribute('data-qa-frame-bounds', /./)
     const paintedFrames = JSON.parse((await breakdown.getAttribute('data-qa-frame-bounds'))!) as { top: number; bottom: number; maxHeight: string; connected: boolean; open: boolean }[]
@@ -334,8 +339,21 @@ test('viewport and accessible reflow audit', async ({ browser }, info) => {
         }).toPass({ timeout: 1000 })
       }
     }
-    await page.getByRole('region', { name: 'Balance breakdown', exact: true }).focus()
-    await page.keyboard.press('End')
+    await breakdown.focus()
+    // End must reach the panel, so wait for focus to land before sending it.
+    await expect(breakdown).toBeFocused()
+    // End scrolls the panel only when it is a scroll container. When its
+    // content fits, End scrolls the whole page instead (native behaviour),
+    // and the check below would only pass if it beat that scroll animation.
+    const scrollable = await breakdown.evaluate((panel) => panel.scrollHeight > panel.clientHeight + 1)
+    // The 200% reflow size always overflows, so the End path is always run.
+    if (size.name === 'reflow-200percent') expect(scrollable).toBe(true)
+    if (scrollable) {
+      await page.keyboard.press('End')
+      await expect
+        .poll(() => breakdown.evaluate((panel) => Math.ceil(panel.scrollTop + panel.clientHeight) >= panel.scrollHeight - 1))
+        .toBe(true)
+    }
     await expect(page.getByText(/Sick leave limit:/)).toBeInViewport()
     await page.keyboard.press('Escape')
     await expect(page.getByRole('table')).not.toBeVisible()
@@ -344,9 +362,11 @@ test('viewport and accessible reflow audit', async ({ browser }, info) => {
       for (const key of ['Enter', 'Space', 'Enter', 'Space']) {
         await page.keyboard.press(key)
         await expect(breakdown).toBeVisible()
-        const opened = (await breakdown.boundingBox())!
-        expect(opened.y).toBeGreaterThanOrEqual(0)
-        expect(opened.y + opened.height).toBeLessThanOrEqual(size.height + 1)
+        await expect(async () => {
+          const opened = (await breakdown.boundingBox())!
+          expect(opened.y).toBeGreaterThanOrEqual(0)
+          expect(opened.y + opened.height).toBeLessThanOrEqual(size.height + 1)
+        }).toPass({ timeout: 2000 })
         await expect(breakdown).toHaveAttribute('data-qa-frame-bounds', /./)
         const frames = JSON.parse((await breakdown.getAttribute('data-qa-frame-bounds'))!) as { top: number; bottom: number; connected: boolean; open: boolean }[]
         for (const frame of frames) {
