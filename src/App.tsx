@@ -175,6 +175,8 @@ export default function App() {
   // Changes made while saves were held that could not be saved normally.
   const unsavedRef = useRef<AppState | null>(null)
   const holdingRef = useRef(instant !== null)
+  // Bumped by a reset during the check, so its late result is ignored.
+  const checkGenerationRef = useRef(0)
   const stateRef = useRef<AppState | null>(state)
 
   // Never let changes made during the background check vanish: if that check
@@ -232,8 +234,10 @@ export default function App() {
     const stashEdits = (prev: { state: AppState | null; isDemo: boolean }) => {
       if (prev.state && prev.state !== baselineRef.current) unsavedRef.current = prev.state
     }
+    const generation = checkGenerationRef.current
+    const current = () => active && generation === checkGenerationRef.current
     withTimeout(reconcileInstantSnapshot(instant.raw)).then((outcome) => {
-      if (!active) return
+      if (!current()) return
       if (outcome.kind === 'keep') {
         setHydration('ready')
         return
@@ -268,7 +272,7 @@ export default function App() {
       })
       setHydration('settling')
     }).catch((error: unknown) => {
-      if (!active) return
+      if (!current()) return
       setAppData((prev) => {
         stashEdits(prev)
         return prev
@@ -862,6 +866,15 @@ export default function App() {
   const resetToSetup = useCallback(() => {
     clearState()
     setAppData({ state: null, isDemo: false })
+    // A reset deliberately clears both stores, so a background check still
+    // running has nothing left to protect: end the hold and ignore it, or
+    // setup completed right after would be held and sent back to the wizard.
+    if (holdingRef.current) {
+      checkGenerationRef.current += 1
+      holdingRef.current = false
+      keepCopyRef.current = null
+      setHydration('ready')
+    }
   }, [])
 
   // Restore straight from the welcome screen (e.g. after clearing browser

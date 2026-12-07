@@ -32,18 +32,26 @@ vi.mock('../../lib/storage', () => ({
 }))
 vi.mock('../Dashboard', () => ({
   Dashboard: () => {
-    const { state, updateProfile, importState } = useAppState()
+    const { state, updateProfile, importState, resetToSetup } = useAppState()
     return (
       <div>
         Restored dashboard <span data-testid="name">{state.profile.displayName}</span>
         <button onClick={() => updateProfile({ displayName: 'Edited here' })}>edit</button>
         <button onClick={() => importState(fixture(50, 'Imported backup'))}>import</button>
+        <button onClick={() => resetToSetup()}>reset</button>
       </div>
     )
   },
 }))
 vi.mock('../UpdateBanner', () => ({ UpdateBanner: () => null }))
-vi.mock('../SetupWizard', () => ({ SetupWizard: () => <div>New planner setup</div> }))
+vi.mock('../SetupWizard', () => ({
+  SetupWizard: ({ onComplete }: { onComplete: (state: AppState, demo: boolean) => void }) => (
+    <div>
+      New planner setup
+      <button onClick={() => onComplete(fixture(0, 'Fresh setup'), false)}>finish setup</button>
+    </div>
+  ),
+}))
 
 const fixture = (savedAt: number, displayName: string): AppState => ({
   version: 2,
@@ -295,6 +303,21 @@ describe('instant open', () => {
     expect(name()).toBe('Newer IDB copy')
     expect(storage.keepCopy).not.toHaveBeenCalled()
     act(() => storage.subscribe.mock.calls.at(-1)![0](fixture(300, 'Other tab')))
+    expect(storage.keepUnsaved).not.toHaveBeenCalled()
+  })
+
+  it('a reset during the check ends the hold, so setup completed right after is saved', async () => {
+    storage.instant.mockReturnValue(snapshot(fixture(100, 'Local copy')))
+    render(<App />)
+    act(() => fireEvent.click(screen.getByRole('button', { name: 'reset' })))
+    expect(screen.getByText(/New planner setup/)).toBeInTheDocument()
+    act(() => fireEvent.click(screen.getByRole('button', { name: 'finish setup' })))
+    // Saved at once (setup's own save plus the save effect, as on main).
+    expect(savedNames().length).toBeGreaterThan(0)
+    expect(new Set(savedNames())).toEqual(new Set(['Fresh setup']))
+    await act(async () => settle({ kind: 'recheck' }))
+    expect(name()).toBe('Fresh setup')
+    expect(storage.load).not.toHaveBeenCalled()
     expect(storage.keepUnsaved).not.toHaveBeenCalled()
   })
 })
