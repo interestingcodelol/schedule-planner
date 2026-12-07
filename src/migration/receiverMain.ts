@@ -43,9 +43,11 @@ function start(): void {
     window.clearInterval(readyTimer)
     setStatus(status, 'Saving your planner…', 'busy')
     acceptSnapshot(data.payload, data.hash).then(
-      (outcome) => {
+      ({ outcome, counts }) => {
         working = false
-        const ack: AckMessage = { type: 'sp-move:ack', nonce, hash: data.hash, counts: data.counts, outcome, verified: true }
+        // `counts` come from the safety copy as read back here, never from
+        // the offer, so the bridge's check compares two independent counts.
+        const ack: AckMessage = { type: 'sp-move:ack', nonce, hash: data.hash, counts, outcome, verified: true }
         opener.postMessage(ack, SOURCE_ORIGIN)
         setStatus(status, 'Saved. Finishing…', 'done')
       },

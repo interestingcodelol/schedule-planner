@@ -30,5 +30,15 @@ export const SOURCE_BASE = base(import.meta.env.VITE_MOVE_SOURCE_BASE, DEFAULT_S
 export const TARGET_ORIGIN = origin(import.meta.env.VITE_MOVE_TARGET_ORIGIN, DEFAULT_TARGET_ORIGIN)
 export const TARGET_BASE = base(import.meta.env.VITE_MOVE_TARGET_BASE, DEFAULT_TARGET_BASE)
 
+/** True on the permanent address itself. The bridge checks this so a bridge
+ *  build deployed there by mistake can never redirect to itself. */
+export function isTargetOrigin(origin: string): boolean {
+  try {
+    return new URL(origin).origin === TARGET_ORIGIN
+  } catch {
+    return false
+  }
+}
+
 /** The page on the permanent address that receives the planner. */
 export const RECEIVER_PATH = `${TARGET_BASE}migrate.html`

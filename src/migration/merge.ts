@@ -59,6 +59,19 @@ function sortKeys(value: unknown): unknown {
   return value
 }
 
+/** How many entries a snapshot holds in each store. */
+export function countEntries(snapshot: Snapshot): { local: number; idb: number } {
+  return { local: Object.keys(snapshot.local).length, idb: Object.keys(snapshot.idb).length }
+}
+
+/** True when the snapshot holds any of the app's recovery copies (the
+ *  `…-recovery-…` entries it keeps when saved data could not be read, or
+ *  when a move kept the other planner). They outlive a reset. */
+export function hasRecoveryCopies(snapshot: Snapshot): boolean {
+  const isCopy = (key: string) => key.includes('-recovery-')
+  return Object.keys(snapshot.local).some(isCopy) || Object.keys(snapshot.idb).some(isCopy)
+}
+
 export async function sha256Hex(text: string): Promise<string> {
   const bytes = new TextEncoder().encode(text)
   const digest = await crypto.subtle.digest('SHA-256', bytes)

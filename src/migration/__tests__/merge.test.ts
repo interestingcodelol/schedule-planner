@@ -3,7 +3,9 @@ import type { AppState } from '../../lib/types'
 import { defaultPolicy } from '../../lib/defaultPolicy'
 import {
   canonicalJson,
+  countEntries,
   decideMerge,
+  hasRecoveryCopies,
   isSnapshot,
   resolveSnapshot,
   sameContent,
@@ -12,6 +14,7 @@ import {
   type Resolved,
   type Snapshot,
 } from '../merge'
+import { SOURCE_ORIGIN, TARGET_ORIGIN, isTargetOrigin } from '../config'
 
 function makeState(savedAt: number | undefined, name = 'Test User', extra: Partial<AppState> = {}): AppState {
   return {
@@ -203,5 +206,41 @@ describe('targetUrl', () => {
   })
   it('sends paths outside the app to the app root', () => {
     expect(t('/elsewhere/page')).toBe('https://new.example/')
+  })
+})
+
+describe('countEntries', () => {
+  it('counts each store separately', () => {
+    const snap: Snapshot = {
+      format: 'schedule-planner-move',
+      v: 1,
+      local: { 'schedule-planner-state-v2': '{}', 'schedule-planner-changelog-seen': 'x' },
+      idb: { 'app-state-v2': {} },
+    }
+    expect(countEntries(snap)).toEqual({ local: 2, idb: 1 })
+    expect(countEntries({ ...snap, local: {}, idb: {} })).toEqual({ local: 0, idb: 0 })
+  })
+})
+
+describe('hasRecoveryCopies', () => {
+  const snap = (local: Record<string, string>, idb: Record<string, unknown> = {}): Snapshot =>
+    ({ format: 'schedule-planner-move', v: 1, local, idb })
+  it('finds the app recovery copies in either store', () => {
+    expect(hasRecoveryCopies(snap({ 'schedule-planner-state-v2-recovery-1-abc': '{}' }))).toBe(true)
+    expect(hasRecoveryCopies(snap({}, { 'app-state-v2-recovery-1-x': {} }))).toBe(true)
+    expect(hasRecoveryCopies(snap({ 'schedule-planner-state-v2-recovery-1-moved-u': '{}' }))).toBe(true)
+  })
+  it('ignores markers and settings left after a reset', () => {
+    expect(hasRecoveryCopies(snap({ 'schedule-planner-v2-initialized': 'true', 'schedule-planner-changelog-seen': 'x' }))).toBe(false)
+    expect(hasRecoveryCopies(snap({}))).toBe(false)
+  })
+})
+
+describe('isTargetOrigin', () => {
+  it('matches only the permanent address origin, however it is written', () => {
+    expect(isTargetOrigin(TARGET_ORIGIN)).toBe(true)
+    expect(isTargetOrigin(`${TARGET_ORIGIN}/`)).toBe(true)
+    expect(isTargetOrigin(SOURCE_ORIGIN)).toBe(false)
+    expect(isTargetOrigin('not a url')).toBe(false)
   })
 })

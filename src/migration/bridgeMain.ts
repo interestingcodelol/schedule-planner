@@ -4,8 +4,17 @@
  *  that data to the permanent address, waits for a verified receipt, and then
  *  sends the visitor to the same page there. */
 import { backupFilename, buildBackupJson } from '../lib/storage'
-import { SOURCE_BASE, TARGET_BASE, TARGET_ORIGIN, RECEIVER_PATH } from './config'
-import { MOVED_OUT_KEY, canonicalJson, resolveSnapshot, sha256Hex, targetUrl, type Snapshot } from './merge'
+import { SOURCE_BASE, TARGET_BASE, TARGET_ORIGIN, RECEIVER_PATH, isTargetOrigin } from './config'
+import {
+  MOVED_OUT_KEY,
+  canonicalJson,
+  countEntries,
+  hasRecoveryCopies,
+  resolveSnapshot,
+  sha256Hex,
+  targetUrl,
+  type Snapshot,
+} from './merge'
 import { isAck, isError, isReady, newNonce, type OfferMessage } from './protocol'
 import { readLocalEntries, readSnapshot } from './snapshotIo'
 import { downloadText, mountCard, paragraph, setStatus } from './ui'
@@ -58,6 +67,15 @@ function recordMoved(hash: string, outcome: string): void {
 }
 
 async function start(): Promise<void> {
+  // A bridge build served on the permanent address by mistake would send
+  // every visitor to itself forever. Stop instead.
+  if (isTargetOrigin(window.location.origin)) {
+    const { card } = mountCard('Schedule Planner')
+    card.dataset.testid = 'bridge-misplaced'
+    paragraph(card, 'This page is being updated. Please try again in a few minutes.')
+    return
+  }
+
   // Browser storage partitioning hides the planner's data from embedded
   // frames, so the move runs only as the top-level page.
   if (window.top !== window.self) {
@@ -81,11 +99,16 @@ async function start(): Promise<void> {
     return
   }
   const resolved = resolveSnapshot(prepared.snapshot)
-  if (resolved.kind === 'none') return go()
+  // After a reset there is no live planner, but the app may still hold
+  // recovery copies of earlier ones. Those move too, never left behind.
+  const onlyCopies = resolved.kind === 'none' && hasRecoveryCopies(prepared.snapshot)
+  if (resolved.kind === 'none' && !onlyCopies) return go()
   if (movedOutHash() === prepared.hash) return go()
 
   const { card, status } = mountCard('Schedule Planner has a permanent address')
-  paragraph(card, 'Your planner is saved in this browser. Move it to the new address in one step. It goes straight from this tab to the new one and is never uploaded anywhere.')
+  paragraph(card, onlyCopies
+    ? 'This browser still holds saved copies of an earlier planner. Move them to the new address in one step. They go straight from this tab to the new one and are never uploaded anywhere.'
+    : 'Your planner is saved in this browser. Move it to the new address in one step. It goes straight from this tab to the new one and is never uploaded anywhere.')
   const actions = document.createElement('div')
   actions.className = 'actions'
   const moveBtn = document.createElement('button')
@@ -170,7 +193,7 @@ function move(): Promise<{ hash: string; outcome: string }> {
         nonce,
         payload: sent.payload,
         hash: sent.hash,
-        counts: { local: Object.keys(sent.snapshot.local).length, idb: Object.keys(sent.snapshot.idb).length },
+        counts: countEntries(sent.snapshot),
       }
       armTimeout()
       // targetOrigin pins delivery to the permanent address: if the window
@@ -186,7 +209,7 @@ function move(): Promise<{ hash: string; outcome: string }> {
       }
       if (isError(data, nonce)) return finish(new Error(data.message))
       if (isAck(data, nonce) && sent) {
-        const expected = { local: Object.keys(sent.snapshot.local).length, idb: Object.keys(sent.snapshot.idb).length }
+        const expected = countEntries(sent.snapshot)
         if (data.hash !== sent.hash || data.counts.local !== expected.local || data.counts.idb !== expected.idb) {
           return finish(new Error('The receipt from the new address did not match.'))
         }

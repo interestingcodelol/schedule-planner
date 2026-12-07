@@ -6,6 +6,7 @@ import {
   MOVE_NOTICE_KEY,
   MOVED_IN_KEY,
   canonicalJson,
+  countEntries,
   decideMerge,
   isSnapshot,
   resolveSnapshot,
@@ -46,10 +47,29 @@ function copyKey(): string {
   return `${STORAGE_KEY}-recovery-${Date.now()}-moved-${suffix}`
 }
 
+export type Accepted = { outcome: Outcome; counts: { local: number; idb: number } }
+
+/** Read the verbatim safety copy back and count its entries, so the receipt
+ *  reports what this address actually holds, not what the sender claimed. */
+async function confirmArchive(archiveKey: string, payload: string): Promise<{ local: number; idb: number }> {
+  const stored = await readIdbRecord(archiveKey)
+  if (stored !== payload) throw new MoveRejected('The safety copy could not be confirmed.')
+  const parsed: unknown = JSON.parse(stored)
+  if (!isSnapshot(parsed)) throw new MoveRejected('The safety copy could not be confirmed.')
+  return countEntries(parsed)
+}
+
 /** Accept one snapshot from the previous address. Returns only after every
  *  write is committed and read back. Throws (writing nothing that replaces
- *  existing data) when the payload is malformed or a write fails. */
-export async function acceptSnapshot(payload: string, claimedHash: string): Promise<Outcome> {
+ *  existing data) when the payload is malformed or a write fails.
+ *
+ *  Write order matters near the ~5 MB localStorage quota: the safety copy
+ *  first, then the live planner (and the copy of any planner it replaces),
+ *  and only then supporting entries. A supporting localStorage entry that
+ *  does not fit is skipped rather than failing the move; it stays in the
+ *  verbatim safety copy, so nothing is lost and a retry can't fail the same
+ *  way forever. */
+export async function acceptSnapshot(payload: string, claimedHash: string): Promise<Accepted> {
   const hash = await sha256Hex(payload)
   if (hash !== claimedHash) throw new MoveRejected('The planner data arrived incomplete. Try again.')
   let incoming: Snapshot
@@ -63,7 +83,9 @@ export async function acceptSnapshot(payload: string, claimedHash: string): Prom
 
   const archiveKey = `${ARCHIVE_PREFIX}${hash}`
   // The same snapshot again (a retry, a second tab, a later visit): no-op.
-  if (readMovedIn().includes(hash) && (await readIdbRecord(archiveKey)) === payload) return 'already-here'
+  if (readMovedIn().includes(hash) && (await readIdbRecord(archiveKey)) === payload) {
+    return { outcome: 'already-here', counts: await confirmArchive(archiveKey, payload) }
+  }
 
   // Safety net first: one verbatim copy of what arrived, before anything else
   // here changes. Every later step can then fail without losing the data.
@@ -93,9 +115,8 @@ export async function acceptSnapshot(payload: string, claimedHash: string): Prom
     if (!copyAll && LIVE_IDB_KEYS.has(key) && !(legacyInert && key === LEGACY_STATE_KEY)) continue
     idbToCopy[key] = value
   }
-  await putIdbRecords(idbToCopy, true)
-  for (const [key, value] of Object.entries(localToCopy)) localStorage.setItem(key, value)
-
+  // The live planner first, so it lands even when supporting entries would
+  // not all fit.
   let winner: AppState | null = null
   let notice: MoveNotice | null = null
   if (decision.action === 'use-incoming' && arriving.kind === 'state') {
@@ -117,27 +138,57 @@ export async function acceptSnapshot(payload: string, claimedHash: string): Prom
   }
   if (notice) localStorage.setItem(MOVE_NOTICE_KEY, JSON.stringify(notice))
 
+  // Unreadable data copied verbatim IS the planner here, so those keys must
+  // land; everything else in localStorage is supporting and best-effort.
+  const required = (key: string) => copyAll && LIVE_LOCAL_KEYS.has(key)
+  for (const [key, value] of Object.entries(localToCopy)) {
+    if (required(key)) localStorage.setItem(key, value)
+  }
+  await putIdbRecords(idbToCopy, true)
+  const written: Record<string, string> = {}
+  for (const [key, value] of Object.entries(localToCopy)) {
+    if (required(key)) {
+      written[key] = value
+      continue
+    }
+    try {
+      localStorage.setItem(key, value)
+      written[key] = value
+    } catch {
+      // Over quota: skipped. It is still in the verbatim safety copy.
+    }
+  }
+
   // Read everything back before confirming.
   const after = await readSnapshot()
-  if ((await readIdbRecord(archiveKey)) !== payload) throw new MoveRejected('The safety copy could not be confirmed.')
+  const counts = await confirmArchive(archiveKey, payload)
   if (winner) {
     const live = resolveSnapshot(after)
     if (live.kind !== 'state' || !sameContent(live.state, winner)) {
       throw new MoveRejected('Your planner could not be confirmed at the new address.')
     }
   }
-  for (const [key, value] of Object.entries(localToCopy)) {
+  for (const [key, value] of Object.entries(written)) {
     if (after.local[key] !== value) throw new MoveRejected('Some planner data could not be confirmed.')
   }
   for (const key of Object.keys(idbToCopy)) {
     if (!(key in after.idb)) throw new MoveRejected('Some planner data could not be confirmed.')
   }
 
-  const movedIn = readMovedIn().filter((h) => h !== hash)
-  movedIn.push(hash)
-  localStorage.setItem(MOVED_IN_KEY, JSON.stringify(movedIn.slice(-50)))
+  try {
+    const movedIn = readMovedIn().filter((h) => h !== hash)
+    movedIn.push(hash)
+    localStorage.setItem(MOVED_IN_KEY, JSON.stringify(movedIn.slice(-50)))
+  } catch {
+    // Over quota: not fatal. The same snapshot arriving again re-runs the
+    // merge, which finds the same data and changes nothing.
+  }
 
-  switch (decision.action) {
+  return { outcome: outcomeOf(decision.action), counts }
+}
+
+function outcomeOf(action: ReturnType<typeof decideMerge>['action']): Outcome {
+  switch (action) {
     case 'use-incoming': return 'moved'
     case 'keep-destination': return 'kept-newer-here'
     case 'same': return 'same'

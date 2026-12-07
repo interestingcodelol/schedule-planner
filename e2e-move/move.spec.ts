@@ -185,6 +185,103 @@ test('an older planner at the permanent address is replaced and kept as a copy',
   expect(JSON.parse(copies[0][1]).profile.displayName).toBe('Older here')
 })
 
+test('near the storage quota the live planner lands first and nothing is lost', async ({ page }) => {
+  // Each origin holds about 5.24 million characters of localStorage in all
+  // three engines. A 3-million-character supporting entry on each side fits
+  // where it was made but not both together at the permanent address.
+  const bulk = (tag: string) => tag.padEnd(3_000_000, 'q')
+  const hereCopy = `${V2}-recovery-5-here`
+  const thereCopy = `${V2}-recovery-9-there`
+  await page.goto(NEW_BLANK)
+  await seed(page, { local: { [V2]: JSON.stringify(planner(100, 'Older here')), [hereCopy]: bulk('here') } })
+  await page.goto(OLD_BLANK)
+  await seed(page, { local: { [V2]: JSON.stringify(planner(900, 'Newer arriving')), [thereCopy]: bulk('there') } })
+  await page.goto(OLD)
+  await moveAndLand(page, NEW)
+  await page.goto(NEW_BLANK)
+  const after = await readAll(page)
+  expect(JSON.parse(after.local[V2]).profile.displayName).toBe('Newer arriving')
+  expect(recoveryCopies(after.local).map(([, v]) => JSON.parse(v).profile.displayName)).toEqual(['Older here'])
+  expect(after.local[hereCopy]).toBe(bulk('here'))
+  // The entry that did not fit is not dropped: it is in the verbatim copy.
+  expect(after.local[thereCopy]).toBeUndefined()
+  const archives = Object.entries(after.idb).filter(([k]) => k.startsWith('moved-snapshot-'))
+  expect(archives).toHaveLength(1)
+  expect(JSON.parse(archives[0][1] as string).local[thereCopy]).toBe(bulk('there'))
+})
+
+test('the receipt counts what the permanent address stored, not what the offer claimed', async ({ page }) => {
+  await page.goto(OLD_BLANK)
+  const payload = JSON.stringify({
+    format: 'schedule-planner-move',
+    idb: { 'app-state-v2-recovery-1-x': { damaged: true } },
+    local: {
+      'schedule-planner-changelog-seen': 'cl-1',
+      [V2]: JSON.stringify(planner(100, 'Counted')),
+    },
+    v: 1,
+  })
+  const ack = await page.evaluate(async ({ newOrigin, payload }) => {
+    const bytes = new TextEncoder().encode(payload)
+    const digest = await crypto.subtle.digest('SHA-256', bytes)
+    const hash = Array.from(new Uint8Array(digest), (b) => b.toString(16).padStart(2, '0')).join('')
+    const nonce = 'c'.repeat(32)
+    const popup = window.open(`${newOrigin}/migrate.html#nonce=${nonce}`, 'counts', 'popup')!
+    return new Promise<unknown>((resolve) => {
+      window.addEventListener('message', (e) => {
+        if (e.source !== popup || !e.data) return
+        if (e.data.type === 'sp-move:ready') {
+          // Deliberately wrong counts: an echoing receiver would repeat them.
+          popup.postMessage({ type: 'sp-move:offer', nonce, payload, hash, counts: { local: 99, idb: 99 } }, newOrigin)
+        } else if (e.data.type === 'sp-move:ack' || e.data.type === 'sp-move:error') {
+          popup.postMessage({ type: 'sp-move:done', nonce }, newOrigin)
+          resolve(e.data)
+        }
+      })
+    })
+  }, { newOrigin: new URL(NEW).origin, payload })
+  expect(ack).toMatchObject({ type: 'sp-move:ack', outcome: 'moved', counts: { local: 2, idb: 1 } })
+})
+
+test('recovery copies left after a reset at the old address are moved, not left behind', async ({ page }) => {
+  const copy = JSON.stringify(planner(400, 'Kept before reset'))
+  await page.goto(OLD_BLANK)
+  await seed(page, {
+    local: { 'schedule-planner-v2-initialized': 'true', [`${V2}-recovery-1-abc`]: copy },
+    idb: { 'app-state-v2-recovery-1-x': { damaged: true } },
+  })
+  await page.goto(OLD)
+  await expect(page.getByTestId('move-button')).toBeVisible()
+  await moveAndLand(page, NEW)
+  await page.goto(NEW_BLANK)
+  const after = await readAll(page)
+  expect(after.local[`${V2}-recovery-1-abc`]).toBe(copy)
+  expect(after.idb['app-state-v2-recovery-1-x']).toEqual({ damaged: true })
+  expect(after.local[V2]).toBeUndefined()
+  // Offered once: the next visit goes straight through.
+  await page.goto(OLD)
+  await page.waitForURL(NEW)
+})
+
+test('a bridge build served on the permanent address never redirects to itself', async ({ page, context }) => {
+  // Serve the bridge build on the permanent origin, as a mistaken deploy would.
+  const oldRoot = `${new URL(OLD).origin}/`
+  await context.route((url) => url.origin === new URL(NEW).origin && (url.pathname === '/' || url.pathname.startsWith('/schedule-planner/')), async (route) => {
+    const url = new URL(route.request().url())
+    const from = url.pathname === '/' ? OLD : `${oldRoot}${url.pathname.slice(1)}`
+    await route.fulfill({ response: await route.fetch({ url: from }) })
+  })
+  let navigations = 0
+  page.on('framenavigated', (frame) => {
+    if (frame === page.mainFrame()) navigations++
+  })
+  await page.goto(NEW)
+  await expect(page.getByTestId('bridge-misplaced')).toBeVisible()
+  await page.waitForTimeout(1500)
+  expect(page.url()).toBe(NEW)
+  expect(navigations).toBe(1)
+})
+
 test('an interrupted move can be retried and never touches the old data', async ({ page, context }) => {
   await page.goto(OLD_BLANK)
   await seed(page, { local: { [V2]: JSON.stringify(planner(500, 'Interrupted user')) } })
