@@ -8,6 +8,10 @@ export const NEW = 'http://localhost:4302/'
  *  from without running the bridge or the app. */
 export const OLD_BLANK = `${OLD}version.json`
 export const NEW_BLANK = `${NEW}version.json`
+/** A page on a third origin: the same server reached as [::1] is a different
+ *  origin from localhost. Its receiver page sends no opener policy, so it can
+ *  open windows and keep a link to them, as an arbitrary other site could. */
+export const WRONG_ORIGIN_PAGE = 'http://[::1]:4302/migrate.html'
 
 export const V2 = 'schedule-planner-state-v2'
 export const V1 = 'schedule-planner-state-v1'

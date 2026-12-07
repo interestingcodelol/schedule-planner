@@ -136,6 +136,48 @@ Found a bug, incorrect calculation, or have a feature idea? [Open an issue](http
 
 This project is maintained by a single developer. Pull requests are not accepted at this time, but feedback via issues is welcome.
 
+## Hosting, deploying and rolling back
+
+Notes for maintainers. The planner has no server code: both addresses serve static files only.
+
+| Address | Served by | Deployed by |
+| --- | --- | --- |
+| `https://planner.koenvandenbrand.com/` (permanent) | Cloudflare Workers static assets (`wrangler.jsonc`) | `npm run deploy`, or the optional workflow below |
+| `https://interestingcodelol.github.io/schedule-planner/` (previous) | GitHub Pages, the "bridge" build that moves saved planners | `.github/workflows/pages.yml` on every push to `main` |
+
+How saved planners move from the previous address is in [docs/address-migration.md](docs/address-migration.md). Never set a custom domain on the repository's Pages: it would redirect the previous address away and strand every planner still saved there.
+
+### Deploying the permanent address
+
+Once per machine: `npx wrangler login` (an account with access to the Worker). Then, from the repository:
+
+```sh
+git checkout main && git pull
+npm run deploy
+```
+
+`npm run deploy` (`scripts/deploy.mjs`) refuses to run unless the checkout is clean and exactly `origin/main`. It then runs `npm ci`, builds, checks that `dist/version.json` names that commit, deploys with the wrangler version pinned in `package-lock.json`, and runs the live check below. `npm run deploy -- --dry-run` builds and validates without deploying.
+
+Optional: `.github/workflows/deploy-permanent.yml` does the same from GitHub Actions. It only runs when started by hand on `main`, never from pull requests. To turn it on: create a Cloudflare API token with only **Account › Workers Scripts › Edit** for this account and **Zone › Workers Routes › Edit** for the domain's zone (wrangler.jsonc declares the custom domain, so every deploy re-states it). Add it, together with the account ID, as `CLOUDFLARE_API_TOKEN` and `CLOUDFLARE_ACCOUNT_ID` secrets of a repository environment named `permanent-address` (optionally with required reviewers), then set the repository variable `PERMANENT_DEPLOY` to `on`.
+
+### Checking what is live
+
+```sh
+npm run verify:live              # permanent address serves HEAD, with the expected headers
+npm run verify:live -- --bridge  # also: the previous address serves the bridge from the same commit
+```
+
+The check is read-only. It confirms that `version.json` names the expected commit, that every page answers with exactly the response headers in `public/_headers`, that hashed assets are cached as immutable, and that `http://` redirects to `https://`. After each push to `main`, the `verify-bridge` job in `pages.yml` checks the previous address in the same way.
+
+### Rolling back
+
+- **Permanent address:** run `npx wrangler deployments list`, then `npx wrangler rollback <version-id>`, then `npm run verify:live -- --commit <that version's commit>`. Rolling back changes only the files served. Planners are saved in each visitor's browser, so a rollback never touches them.
+- **Previous address:** unset the repository variable `PLANNER_BRIDGE` and re-run the Pages workflow. The full app returns there with every planner it held. See "Rollout sequence" in [docs/address-migration.md](docs/address-migration.md) for what that does and does not undo.
+
+### Response headers
+
+`public/_headers` sets the permanent address's headers: a strict Content-Security-Policy, HSTS, `nosniff`, `Referrer-Policy`, `Permissions-Policy`, Cross-Origin-Opener-Policy and caching. The file explains each choice. `vite preview` and the address-move test servers apply the same file, so the browser tests run under the production headers. If you change the move page's inline styles (`MOVE_PAGE_CSS` in `src/migration/ui.ts`), update the hash in `public/_headers`. `npm test` fails until the two match. The bridge build computes its own `<meta>` policy from the same text.
+
 ## License
 
 MIT — see [LICENSE](LICENSE)

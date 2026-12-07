@@ -4,6 +4,7 @@ import {
   MOVED_OUT,
   NEW,
   NEW_BLANK,
+  WRONG_ORIGIN_PAGE,
   NOTICE,
   OLD,
   OLD_BLANK,
@@ -374,17 +375,12 @@ test('data that changes while it is being moved is sent again so the receipt mat
 })
 
 test('the bridge never runs inside a frame', async ({ page }) => {
-  await page.goto(NEW_BLANK)
-  await page.evaluate((src) => {
-    document.body.innerHTML = ''
-    const f = document.createElement('iframe')
-    f.src = src
-    f.name = 'embedded'
-    document.body.appendChild(f)
-  }, OLD)
+  // A neutral host page (pages on the permanent address refuse to frame
+  // anything under their own policy).
+  await page.setContent(`<iframe name="embedded" src="${OLD}"></iframe>`)
   const frame = page.frameLocator('iframe[name="embedded"]')
   await expect(frame.getByRole('link', { name: 'Open Schedule Planner' })).toBeVisible()
-  expect(page.url()).toBe(NEW_BLANK)
+  expect(page.url()).toBe('about:blank')
 })
 
 test('the receiver accepts nothing without its opener, its nonce and the exact origin', async ({ page }) => {
@@ -393,12 +389,22 @@ test('the receiver accepts nothing without its opener, its nonce and the exact o
   await expect(page.getByText('There is nothing to move in this window.')).toBeVisible()
   expect(page.url()).toBe(`${NEW}migrate.html`)
 
-  // Opened by a page on the wrong origin, which then sends a forged offer.
+  // Opened by a page of the permanent address itself: its
+  // Cross-Origin-Opener-Policy cuts the link, so the receiver has no opener.
   await page.goto(NEW_BLANK)
+  const ownPopupPromise = page.waitForEvent('popup')
+  await page.evaluate(() => { window.open('/migrate.html#nonce=' + 'c'.repeat(32), 'own', 'popup') })
+  const ownPopup = await ownPopupPromise
+  await expect(ownPopup.getByText('There is nothing to move in this window.')).toBeVisible()
+  await ownPopup.close()
+
+  // Opened by a page on a third origin (no opener policy), which then sends a
+  // forged offer: the receiver hears it but ignores it.
+  await page.goto(WRONG_ORIGIN_PAGE)
   const popupPromise = page.waitForEvent('popup')
-  await page.evaluate(() => {
-    ;(window as unknown as { w: Window | null }).w = window.open('/migrate.html#nonce=' + 'b'.repeat(32), 'x', 'popup')
-  })
+  await page.evaluate((url) => {
+    ;(window as unknown as { w: Window | null }).w = window.open(url, 'x', 'popup')
+  }, `${NEW}migrate.html#nonce=${'b'.repeat(32)}`)
   const popup = await popupPromise
   await popup.waitForLoadState()
   await page.evaluate(() => {
@@ -412,6 +418,7 @@ test('the receiver accepts nothing without its opener, its nonce and the exact o
     }, '*')
   })
   await expect(popup.getByTestId('move-status')).toHaveText('Waiting for your planner…')
+  await page.goto(NEW_BLANK)
   const after = await readAll(page)
   expect(after.local[V2]).toBeUndefined()
   expect(Object.keys(after.idb).filter((k) => k.startsWith('moved-snapshot-'))).toHaveLength(0)

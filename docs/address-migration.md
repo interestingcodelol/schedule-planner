@@ -105,8 +105,15 @@ only with an explicit `targetOrigin`, so the browser drops a message if the othe
 window has navigated anywhere else. The receiver refuses to work when it has no
 opener, is framed, or was opened without a valid nonce. The nonce is removed from the
 receiver's URL as soon as it is read. Neither page loads a third-party script. The
-permanent address must **not** send `Cross-Origin-Opener-Policy`, because that
-header would cut the link between the two windows (see `public/_headers`).
+receiver page (`/migrate.html`) must **not** send a restrictive
+`Cross-Origin-Opener-Policy`, because that would cut the link between the two
+windows. `public/_headers` gives every other page of the permanent address
+`same-origin` and resets the receiver to `unsafe-none`. A side effect is wanted:
+a planner page on the permanent address can't keep a link to a receiver it opens
+itself, so the receiver sees no opener and does nothing. Both pages also carry a
+strict Content-Security-Policy. The bridge carries it as a `<meta>` tag, because
+GitHub Pages can't send headers. `e2e-move/headers.spec.ts` runs a full move
+under both policies.
 
 **Verified receipt.** The bridge sends the snapshot as canonical JSON (keys sorted)
 along with its SHA-256 and the entry counts. The receiver recomputes the hash and

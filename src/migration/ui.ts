@@ -2,7 +2,11 @@
  *  not load the planner app, React or any stylesheet beyond this, so the
  *  pages are small and start instantly. */
 
-const CSS = `
+/** Injected as one <style> element. The Content-Security-Policy allows it by
+ *  its SHA-256 (public/_headers on the permanent address, a <meta> policy in
+ *  the bridge build), so editing this text means updating that hash;
+ *  `src/migration/__tests__/headers.test.ts` fails until both match. */
+export const MOVE_PAGE_CSS = `
 :root { color-scheme: dark; }
 * { box-sizing: border-box; }
 body { margin: 0; min-height: 100vh; display: flex; align-items: center; justify-content: center;
@@ -26,7 +30,7 @@ a { color: #7dd3fc; }
 
 export function mountCard(title: string): { card: HTMLElement; status: HTMLElement } {
   const style = document.createElement('style')
-  style.textContent = CSS
+  style.textContent = MOVE_PAGE_CSS
   document.head.appendChild(style)
   const root = document.getElementById('root') ?? document.body
   root.replaceChildren()

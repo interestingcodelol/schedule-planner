@@ -122,4 +122,5 @@ jobs:
           [ "$commit" = "${GITHUB_SHA}" ] || { echo "published commit is $commit, expected ${GITHUB_SHA}"; exit 1; }
           script=$(curl -fsS "$base" | grep -o 'src="/schedule-planner/assets/[^"]*\.js"' | head -1 | cut -d'"' -f2)
           curl -fsS "https://interestingcodelol.github.io${script}" | grep -q 'sp-move:offer'
-          echo "bridge build is live"
+          curl -fsS "$base" | grep -q 'http-equiv="Content-Security-Policy"'
+          echo "bridge build is live, with its CSP"

@@ -1,7 +1,43 @@
-# Response headers for the permanent address (Cloudflare Workers static assets).
-# Do NOT add Cross-Origin-Opener-Policy here: the move from the previous address
-# relies on the receiver window keeping its link to the window that opened it.
+# Response headers for the permanent address (Cloudflare Workers static
+# assets). Rules apply in file order; `! Name` removes a header an earlier
+# rule added. The tests serve the built copy of this file (dist/_headers), so
+# every end-to-end run uses exactly these headers.
+#
+# Content-Security-Policy, in short: only this site's own scripts, styles,
+# images and requests. No inline script anywhere. One inline <style> is
+# allowed by hash: the move page's (MOVE_PAGE_CSS in src/migration/ui.ts;
+# src/migration/__tests__/headers.test.ts checks the hash). React's style
+# props are set through the CSSOM, which CSP does not block.
+#
+# Permissions-Policy turns off every powerful feature the planner never uses.
+# Settings > Data copies a backup (clipboard-write, kept for this origin) or
+# shares it (web-share, left out: its default is this origin already, and
+# Chromium warns about the name). Only features browsers recognise are listed,
+# so the console stays clean.
+#
+# Cross-Origin-Opener-Policy isolates the app from any window that opens it
+# or that it opens. The move's receiver (migrate.html) is the one exception:
+# the previous address opens it with window.open and the two windows talk
+# through postMessage, which COOP would cut.
+
 /*
+  Content-Security-Policy: default-src 'none'; script-src 'self'; style-src 'self' 'sha256-QhZyJ74/+I2W2vR+0IBQe/37fjfYzEDSR6UcupfErgg='; img-src 'self' data:; font-src 'self'; connect-src 'self'; manifest-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'; object-src 'none'
+  Strict-Transport-Security: max-age=63072000; includeSubDomains
   X-Content-Type-Options: nosniff
-  Referrer-Policy: strict-origin-when-cross-origin
-  Content-Security-Policy: frame-ancestors 'none'
+  X-Frame-Options: DENY
+  Referrer-Policy: no-referrer
+  Permissions-Policy: accelerometer=(), autoplay=(), bluetooth=(), browsing-topics=(), camera=(), display-capture=(), encrypted-media=(), fullscreen=(), geolocation=(), gyroscope=(), hid=(), idle-detection=(), local-fonts=(), magnetometer=(), microphone=(), midi=(), otp-credentials=(), payment=(), picture-in-picture=(), publickey-credentials-create=(), publickey-credentials-get=(), screen-wake-lock=(), serial=(), usb=(), window-management=(), xr-spatial-tracking=(), clipboard-write=(self)
+  Cross-Origin-Opener-Policy: same-origin
+  Cross-Origin-Resource-Policy: same-origin
+  Cache-Control: no-cache
+
+# Built files carry a content hash in their name, so a changed file always
+# has a new URL: cache them for a year and never revalidate.
+/assets/*
+  ! Cache-Control
+  Cache-Control: public, max-age=31536000, immutable
+
+# The move's receiver must keep its link to the window that opened it.
+/migrate.html
+  ! Cross-Origin-Opener-Policy
+  Cross-Origin-Opener-Policy: unsafe-none

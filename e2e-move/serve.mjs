@@ -9,6 +9,8 @@ import { createServer } from 'node:http'
 import { readFile, stat } from 'node:fs/promises'
 import { extname, join, normalize, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { readFileSync } from 'node:fs'
+import { headersFor, parseHeaders } from '../scripts/staticHeaders.ts'
 
 const ROOT = resolve(fileURLToPath(new URL('.', import.meta.url)), '..', '.move-e2e')
 const TYPES = {
@@ -21,7 +23,11 @@ const TYPES = {
 
 let oldMode = 'bridge'
 
-async function send(res, dir, rel) {
+// The permanent address answers with the headers of its built _headers file
+// (CSP, COOP and the rest), so every move test runs under them.
+const NEW_HEADERS = parseHeaders(readFileSync(join(ROOT, 'new', '_headers'), 'utf8'))
+
+async function send(res, dir, rel, extraHeaders = {}) {
   const safe = normalize(rel).replace(/^([/\\])+/, '')
   let file = join(dir, safe)
   if (!file.startsWith(dir)) {
@@ -36,7 +42,7 @@ async function send(res, dir, rel) {
     file = join(dir, 'index.html')
   }
   const body = await readFile(file)
-  res.writeHead(200, { 'content-type': TYPES[extname(file)] ?? 'application/octet-stream', 'cache-control': 'no-store' })
+  res.writeHead(200, { 'content-type': TYPES[extname(file)] ?? 'application/octet-stream', 'cache-control': 'no-store', ...extraHeaders })
   res.end(body)
 }
 
@@ -69,5 +75,5 @@ serve(4301, ['127.0.0.1'], async (req, res) => {
 
 serve(4302, ['127.0.0.1', '::1'], async (req, res) => {
   const url = new URL(req.url, 'http://localhost:4302')
-  await send(res, join(ROOT, 'new'), url.pathname)
+  await send(res, join(ROOT, 'new'), url.pathname, headersFor(NEW_HEADERS, url.pathname))
 })
