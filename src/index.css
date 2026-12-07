@@ -182,7 +182,6 @@ input[type='date'] {
   border-radius: 2px;
 }
 
-/* Honor the user's motion preference without removing state feedback. */
 /* Loading card: hidden for the first 400 ms, then fades in. With reduced
  * motion the fade is instant but the delay still applies. */
 @keyframes sp-reveal {
@@ -196,6 +195,8 @@ input[type='date'] {
 .reveal-after-delay {
   animation: sp-reveal 150ms ease-out 400ms both;
 }
+
+/* Honor the user's motion preference without removing state feedback. */
 @media (prefers-reduced-motion: reduce) {
   *,
   *::before,

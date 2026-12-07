@@ -20,6 +20,7 @@ import { UpcomingMenu } from './UpcomingMenu'
 import { BalanceForecast } from './BalanceForecast'
 import { InlineToast } from './Toast'
 import { BackupNag } from './BackupNag'
+import { LazyPanelBoundary } from './LazyPanelBoundary'
 
 // Lazy-loaded: not needed for first paint (a modal, the tour, and the chat
 // panel), so they're code-split out of the initial bundle.
@@ -232,12 +233,14 @@ export function Dashboard() {
         </div>
       </main>
 
-      <Suspense fallback={null}>
-        {chatOpen && <ChatAssistant onClose={() => setChatOpen(false)} />}
-        <GuidedTour />
-        {showSettings && <SettingsModal onClose={() => setShowSettings(false)} />}
-        {showWhatsNew && <WhatsNew onClose={() => setShowWhatsNew(false)} />}
-      </Suspense>
+      <LazyPanelBoundary>
+        <Suspense fallback={null}>
+          {chatOpen && <ChatAssistant onClose={() => setChatOpen(false)} />}
+          <GuidedTour />
+          {showSettings && <SettingsModal onClose={() => setShowSettings(false)} />}
+          {showWhatsNew && <WhatsNew onClose={() => setShowWhatsNew(false)} />}
+        </Suspense>
+      </LazyPanelBoundary>
     </div>
   )
 }

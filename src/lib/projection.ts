@@ -141,20 +141,31 @@ export type ScheduledDeduction = {
  * over the original workdays; skipping a logged day must not redistribute its
  * share onto the remaining scheduled days.
  */
-type WorkDay = { readonly time: number; readonly iso: string }
-
-/** Work days of a date range, by the policy's work week and holiday rules.
- *  A projection expands every planned entry this way, and screens run many
- *  projections per render (one per calendar cell, two per trip for the
- *  Upcoming badge), so expansions are cached. The key is exactly what the
- *  answer depends on: the work week, the holiday rules and the two dates.
- *  Entries are frozen and callers get fresh Date objects, so a cached answer
- *  can never be changed from outside. */
-const workDayCache = new Map<string, Map<string, readonly WorkDay[]>>()
+/** Work days of a date range, by the policy's work week and holiday rules,
+ *  as `yyyy-MM-dd` calendar dates. A projection expands every planned entry
+ *  this way, and screens run many projections per render (one per calendar
+ *  cell, two per trip for the Upcoming badge), so expansions are cached.
+ *
+ *  Only calendar dates are cached, never instants: which calendar days are
+ *  work days depends on the work week, the holiday rules and the two dates
+ *  (the key), but not on the device's time zone, while the instant of "local
+ *  midnight" does. A tab that stays open across a time-zone change therefore
+ *  still gets correct answers. Lists are frozen, so a cached answer can never
+ *  be changed from outside. */
+const workDayCache = new Map<string, Map<string, readonly string[]>>()
 const WORK_DAY_CACHE_POLICIES = 8
 const WORK_DAY_CACHE_RANGES = 4000
 
-function workDayExpander(policy: PolicyConfig): (entry: PlannedVacation) => readonly WorkDay[] {
+/** Local midnight of a `yyyy-MM-dd` date (what parseISO returns for it).
+ *  setFullYear keeps two-digit years literal, unlike the Date constructor. */
+function localMidnight(iso: string): Date {
+  const d = new Date(0)
+  d.setFullYear(Number(iso.slice(0, 4)), Number(iso.slice(5, 7)) - 1, Number(iso.slice(8, 10)))
+  d.setHours(0, 0, 0, 0)
+  return d
+}
+
+function workDayExpander(policy: PolicyConfig): (entry: PlannedVacation) => readonly string[] {
   const policyKey = JSON.stringify([policy.workDaysPerWeek, policy.holidays])
   let ranges = workDayCache.get(policyKey)
   if (!ranges) {
@@ -180,7 +191,7 @@ function workDayExpander(policy: PolicyConfig): (entry: PlannedVacation) => read
           }
           return isWorkDay(day, policy, holidayCache.get(year)!)
         })
-        .map((day) => Object.freeze({ time: day.getTime(), iso: format(day, 'yyyy-MM-dd') }))
+        .map((day) => format(day, 'yyyy-MM-dd'))
     const frozen = Object.freeze(days)
     if (cache.size >= WORK_DAY_CACHE_RANGES) cache.clear()
     cache.set(rangeKey, frozen)
@@ -193,10 +204,14 @@ export function getScheduledDeductions(
   through: Date,
 ): ScheduledDeduction[] {
   const workDaysFor = workDayExpander(state.policy)
+  // A work day is a local midnight, so it is after `through` exactly when its
+  // calendar date is later than through's local date. (An invalid `through`
+  // cuts nothing off, as isAfter never did.)
+  const throughIso = Number.isNaN(through.getTime()) ? null : format(through, 'yyyy-MM-dd')
   const loggedDates = new Set<string>()
   for (const entry of state.plannedVacations) {
     if (entry.kind !== 'logged_past') continue
-    for (const day of workDaysFor(entry)) loggedDates.add(day.iso)
+    for (const day of workDaysFor(entry)) loggedDates.add(day)
   }
 
   const deductions: ScheduledDeduction[] = []
@@ -206,15 +221,15 @@ export function getScheduledDeductions(
     const hours = resolveDeductHours(vacation, state.policy.hoursPerWorkDay, workDays.length)
     const appliedDates = new Set((vacation.appliedDeductions ?? []).map((d) => d.date))
     for (let index = 0; index < workDays.length; index++) {
-      const { time, iso: dateIso } = workDays[index]
-      if (time > through.getTime()) break
+      const dateIso = workDays[index]
+      if (throughIso !== null && dateIso > throughIso) break
       if (loggedDates.has(dateIso) || appliedDates.has(dateIso)) continue
       // Allocate an entry total in hundredths, keeping the exact total even
       // when each day is booked in a separate session (e.g. 1h over 3 days).
       const dayHours = vacation.actualHoursUsed === undefined
         ? hours
         : r2((index + 1) * hours) - r2(index * hours)
-      deductions.push({ date: new Date(time), hours: r2(dayHours), vacation })
+      deductions.push({ date: localMidnight(dateIso), hours: r2(dayHours), vacation })
     }
   }
   // Stable ordering also matches projections/catch-up for multiple entries
