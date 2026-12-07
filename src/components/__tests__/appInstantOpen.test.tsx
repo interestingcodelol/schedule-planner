@@ -1,3 +1,4 @@
+import { StrictMode } from 'react'
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import App from '../../App'
@@ -31,11 +32,12 @@ vi.mock('../../lib/storage', () => ({
 }))
 vi.mock('../Dashboard', () => ({
   Dashboard: () => {
-    const { state, updateProfile } = useAppState()
+    const { state, updateProfile, importState } = useAppState()
     return (
       <div>
         Restored dashboard <span data-testid="name">{state.profile.displayName}</span>
         <button onClick={() => updateProfile({ displayName: 'Edited here' })}>edit</button>
+        <button onClick={() => importState(fixture(50, 'Imported backup'))}>import</button>
       </div>
     )
   },
@@ -70,7 +72,7 @@ beforeEach(() => {
   for (const fn of Object.values(storage)) fn.mockReset()
   storage.subscribe.mockReturnValue(() => {})
   storage.keepCopy.mockResolvedValue(undefined)
-  storage.keepUnsaved.mockReturnValue(true)
+  storage.keepUnsaved.mockResolvedValue(true)
   storage.reconcile.mockImplementation(
     () =>
       new Promise<InstantReconcile>((resolve, reject) => {
@@ -210,5 +212,89 @@ describe('instant open', () => {
     expect(storage.load).toHaveBeenCalledTimes(1)
     expect(screen.getByText('New planner setup')).toBeInTheDocument()
     expect(storage.save).not.toHaveBeenCalled()
+  })
+
+  it('a day-boundary catch-up tick during the check is not an edit, so a newer copy still swaps in', async () => {
+    storage.instant.mockReturnValue(snapshot(fixture(100, 'Local copy')))
+    render(<App />)
+    act(() => { document.dispatchEvent(new Event('visibilitychange')) })
+    await act(async () => settle({ kind: 'newer', state: fixture(200, 'Newer IDB copy') }))
+    expect(name()).toBe('Newer IDB copy')
+    expect(storage.keepCopy).not.toHaveBeenCalled()
+  })
+
+  it('adopts a copy another tab saved during the check when nothing was changed here', async () => {
+    storage.instant.mockReturnValue(snapshot(fixture(100, 'Local copy')))
+    render(<App />)
+    await act(async () => settle({ kind: 'local-changed', state: fixture(200, 'Other tab') }))
+    expect(name()).toBe('Other tab')
+    expect(storage.keepCopy).not.toHaveBeenCalled()
+    expect(savedNames()).toEqual(['Other tab'])
+  })
+
+  it('keeps both when another tab saved during the check and the user edited here', async () => {
+    storage.instant.mockReturnValue(snapshot(fixture(100, 'Local copy')))
+    render(<App />)
+    act(() => fireEvent.click(screen.getByRole('button', { name: 'edit' })))
+    const other = fixture(200, 'Other tab')
+    await act(async () => settle({ kind: 'local-changed', state: other }))
+    expect(name()).toBe('Edited here')
+    expect(storage.keepCopy).toHaveBeenCalledWith(other)
+    expect(storage.keepCopy.mock.invocationCallOrder[0]).toBeLessThan(storage.save.mock.invocationCallOrder[0])
+  })
+
+  it('an import during the check is held until both stores are read, then kept over a newer copy only with that copy saved', async () => {
+    storage.instant.mockReturnValue(snapshot(fixture(100, 'Local copy')))
+    render(<App />)
+    act(() => fireEvent.click(screen.getByRole('button', { name: 'import' })))
+    expect(name()).toBe('Imported backup')
+    expect(storage.save).not.toHaveBeenCalled()
+    const newer = fixture(200, 'Newer IDB copy')
+    await act(async () => settle({ kind: 'newer', state: newer }))
+    expect(storage.keepCopy).toHaveBeenCalledWith(newer)
+    expect(savedNames()).toEqual(['Imported backup'])
+  })
+
+  it('a database that never answers fails safely after a timeout, keeping edits', async () => {
+    storage.instant.mockReturnValue(snapshot(fixture(100, 'Local copy')))
+    render(<App />)
+    act(() => fireEvent.click(screen.getByRole('button', { name: 'edit' })))
+    await act(async () => { vi.advanceTimersByTime(6000) })
+    expect(screen.getByText('Your saved planner needs attention')).toBeInTheDocument()
+    expect(storage.save).not.toHaveBeenCalled()
+    expect(storage.keepUnsaved.mock.calls.map(([s]) => (s as AppState).profile.displayName)).toEqual(['Edited here'])
+  })
+
+  it('keeps held edits when the page is hidden or closed during the check', async () => {
+    storage.instant.mockReturnValue(snapshot(fixture(100, 'Local copy')))
+    render(<App />)
+    act(() => { window.dispatchEvent(new Event('pagehide')) })
+    expect(storage.keepUnsaved).not.toHaveBeenCalled()
+    act(() => fireEvent.click(screen.getByRole('button', { name: 'edit' })))
+    act(() => { window.dispatchEvent(new Event('pagehide')) })
+    act(() => { window.dispatchEvent(new Event('pagehide')) })
+    expect(storage.keepUnsaved.mock.calls.map(([s]) => (s as AppState).profile.displayName)).toEqual(['Edited here'])
+    await act(async () => settle({ kind: 'keep' }))
+    act(() => { window.dispatchEvent(new Event('pagehide')) })
+    expect(storage.keepUnsaved).toHaveBeenCalledTimes(1)
+  })
+
+  it('offers unsaved edits as a download when neither store will keep them', async () => {
+    storage.instant.mockReturnValue(snapshot(fixture(100, 'Local copy')))
+    storage.keepUnsaved.mockResolvedValue(false)
+    render(<App />)
+    act(() => fireEvent.click(screen.getByRole('button', { name: 'edit' })))
+    await act(async () => fail(new Error('The browser database could not be read.')))
+    expect(screen.getByRole('button', { name: 'Download unsaved changes' })).toBeInTheDocument()
+  })
+
+  it('decides a swap the same way under StrictMode double-invoked updaters', async () => {
+    storage.instant.mockReturnValue(snapshot(fixture(100, 'Local copy')))
+    render(<StrictMode><App /></StrictMode>)
+    await act(async () => settle({ kind: 'newer', state: fixture(200, 'Newer IDB copy') }))
+    expect(name()).toBe('Newer IDB copy')
+    expect(storage.keepCopy).not.toHaveBeenCalled()
+    act(() => storage.subscribe.mock.calls.at(-1)![0](fixture(300, 'Other tab')))
+    expect(storage.keepUnsaved).not.toHaveBeenCalled()
   })
 })

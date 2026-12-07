@@ -119,6 +119,9 @@ async function openApp(page: Page) {
   await page.clock.install({ time: NOW })
   await page.addInitScript(instrument)
   await page.goto('./')
+  // Let the empty-storage load finish (setup screen) before seeding, or it
+  // can pick up the seed half-way and save it.
+  await expect(page.getByRole('heading', { name: 'Schedule Planner', exact: true })).toBeVisible()
 }
 
 const bank = (page: Page, hours: string) => page.getByRole('button', { name: new RegExp(`Bank hours: ${hours} hours`) }).first()

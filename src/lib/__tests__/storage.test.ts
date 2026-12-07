@@ -79,6 +79,11 @@ function putLocal(savedAt: number, marker: number): void {
   localStorage.setItem(STORAGE_KEY, JSON.stringify(s))
 }
 
+/** The exact local bytes an instant open would have started from. */
+function opened(): string {
+  return localStorage.getItem(STORAGE_KEY)!
+}
+
 function putIdb(savedAt: number, marker: number): void {
   const s = makeState(savedAt)
   s.profile.currentVacationHours = marker
@@ -513,11 +518,11 @@ describe('background reconcile after an instant open', () => {
 
   it('keeps the local copy when IndexedDB is missing, older or equal, and writes nothing', async () => {
     putLocal(500, 1)
-    expect(await reconcileInstantSnapshot()).toEqual({ kind: 'keep' })
+    expect(await reconcileInstantSnapshot(opened())).toEqual({ kind: 'keep' })
     putIdb(400, 2)
-    expect(await reconcileInstantSnapshot()).toEqual({ kind: 'keep' })
+    expect(await reconcileInstantSnapshot(opened())).toEqual({ kind: 'keep' })
     putIdb(500, 3)
-    expect(await reconcileInstantSnapshot()).toEqual({ kind: 'keep' })
+    expect(await reconcileInstantSnapshot(opened())).toEqual({ kind: 'keep' })
     expect(saveStateToIdb).not.toHaveBeenCalled()
     expect(idbValue?.profile.currentVacationHours).toBe(3)
   })
@@ -526,38 +531,43 @@ describe('background reconcile after an instant open', () => {
     putLocal(500, 1)
     putIdb(900, 2)
     const localBefore = localStorage.getItem(STORAGE_KEY)
-    const outcome = await reconcileInstantSnapshot()
+    const outcome = await reconcileInstantSnapshot(opened())
     expect(outcome.kind).toBe('newer')
     expect(outcome.kind === 'newer' && outcome.state.profile.currentVacationHours).toBe(2)
     expect(localStorage.getItem(STORAGE_KEY)).toBe(localBefore)
     expect(saveStateToIdb).not.toHaveBeenCalled()
   })
 
-  it('compares with the current local copy when another tab saved during the read', async () => {
+  it('hands over a copy another tab saved during the read, even before its storage event arrives', async () => {
     putLocal(500, 1)
     putIdb(700, 2)
+    const openedRaw = opened()
     vi.mocked(loadStateFromIdb).mockImplementationOnce(async () => {
       putLocal(800, 3) // another tab saved meanwhile
       return idbValue
     })
-    expect(await reconcileInstantSnapshot()).toEqual({ kind: 'keep' })
+    const outcome = await reconcileInstantSnapshot(openedRaw)
+    expect(outcome.kind).toBe('local-changed')
+    expect(outcome.kind === 'local-changed' && outcome.state.profile.currentVacationHours).toBe(3)
+    expect(saveStateToIdb).not.toHaveBeenCalled()
   })
 
   it('asks for the blocking load again when the local copy disappears during the read', async () => {
     putLocal(500, 1)
     putIdb(400, 2)
+    const openedRaw = opened()
     vi.mocked(loadStateFromIdb).mockImplementationOnce(async () => {
       localStorage.removeItem(STORAGE_KEY) // e.g. a reset in another tab
       return idbValue
     })
-    expect(await reconcileInstantSnapshot()).toEqual({ kind: 'recheck' })
+    expect(await reconcileInstantSnapshot(openedRaw)).toEqual({ kind: 'recheck' })
   })
 
   it('preserves an unreadable IndexedDB record before saves may replace it', async () => {
     putLocal(500, 1)
     const broken = { ...makeState(900), policy: {} }
     idbValue = broken as AppState
-    expect(await reconcileInstantSnapshot()).toEqual({ kind: 'keep' })
+    expect(await reconcileInstantSnapshot(opened())).toEqual({ kind: 'keep' })
     expect(idbRecoveryValues).toEqual([broken])
   })
 
@@ -565,7 +575,7 @@ describe('background reconcile after an instant open', () => {
     putLocal(500, 1)
     idbValue = { ...makeState(900), policy: {} } as AppState
     vi.mocked(preserveStateForRecoveryInIdb).mockRejectedValueOnce(new Error('quota'))
-    await expect(reconcileInstantSnapshot()).rejects.toBeInstanceOf(StorageRecoveryError)
+    await expect(reconcileInstantSnapshot(opened())).rejects.toBeInstanceOf(StorageRecoveryError)
   })
 
   it('still refuses a newer-schema IndexedDB copy, leaving both stores untouched', async () => {
@@ -573,7 +583,7 @@ describe('background reconcile after an instant open', () => {
     const future = { ...makeState(900), version: CURRENT_VERSION + 1 }
     idbValue = future as AppState
     const localBefore = localStorage.getItem(STORAGE_KEY)
-    await expect(reconcileInstantSnapshot()).rejects.toThrow(/newer Schedule Planner version/)
+    await expect(reconcileInstantSnapshot(opened())).rejects.toThrow(/newer Schedule Planner version/)
     expect(idbValue).toBe(future)
     expect(localStorage.getItem(STORAGE_KEY)).toBe(localBefore)
     expect(saveStateToIdb).not.toHaveBeenCalled()
@@ -582,7 +592,7 @@ describe('background reconcile after an instant open', () => {
   it('treats an IndexedDB read failure as an error, not as an empty store', async () => {
     putLocal(500, 1)
     idbReadError = true
-    await expect(reconcileInstantSnapshot()).rejects.toBeInstanceOf(StorageRecoveryError)
+    await expect(reconcileInstantSnapshot(opened())).rejects.toBeInstanceOf(StorageRecoveryError)
   })
 
   it('keeps a declined newer copy and unsaved edits as recovery copies', async () => {
@@ -592,8 +602,21 @@ describe('background reconcile after an instant open', () => {
     await expect(keepCopyForRecovery(makeState(901))).rejects.toBeInstanceOf(StorageRecoveryError)
     const edited = makeState(500)
     edited.profile.displayName = 'Unsaved edit'
-    expect(keepUnsavedForRecovery(edited)).toBe(true)
+    expect(await keepUnsavedForRecovery(edited)).toBe(true)
     const recoveryKey = Object.keys(localStorage).find((key) => key.startsWith(`${STORAGE_KEY}-recovery-`))
     expect(JSON.parse(localStorage.getItem(recoveryKey!)!).profile.displayName).toBe('Unsaved edit')
+  })
+
+  it('keeps unsaved edits in IndexedDB when localStorage is full, and says so when neither store takes them', async () => {
+    const setItem = vi.spyOn(Storage.prototype, 'setItem').mockImplementation(() => {
+      throw new DOMException('full', 'QuotaExceededError')
+    })
+    const edited = makeState(500)
+    edited.profile.displayName = 'Unsaved edit'
+    expect(await keepUnsavedForRecovery(edited)).toBe(true)
+    expect((idbRecoveryValues.at(-1) as AppState).profile.displayName).toBe('Unsaved edit')
+    vi.mocked(preserveStateForRecoveryInIdb).mockRejectedValueOnce(new Error('full'))
+    expect(await keepUnsavedForRecovery(edited)).toBe(false)
+    setItem.mockRestore()
   })
 })

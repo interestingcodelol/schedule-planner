@@ -232,6 +232,7 @@ export function loadInstantSnapshot(): InstantSnapshot | null {
 export type InstantReconcile =
   | { kind: 'keep' }
   | { kind: 'newer'; state: AppState }
+  | { kind: 'local-changed'; state: AppState }
   | { kind: 'recheck' }
 
 /** The arbitration loadStateAsync does, run after the planner is already on
@@ -240,7 +241,7 @@ export type InstantReconcile =
  * read. It keeps the existing safety branches: a newer-schema copy in either
  * store refuses, an unreadable IndexedDB record is preserved for recovery
  * before anything can replace it, and a failed read is an error, not "empty". */
-export async function reconcileInstantSnapshot(): Promise<InstantReconcile> {
+export async function reconcileInstantSnapshot(openedRaw: string): Promise<InstantReconcile> {
   let idbRaw: AppState | null
   try {
     idbRaw = await loadStateFromIdb()
@@ -275,6 +276,10 @@ export async function reconcileInstantSnapshot(): Promise<InstantReconcile> {
   if (idbState && (idbState.savedAt ?? 0) > (localState.savedAt ?? 0)) {
     return { kind: 'newer', state: idbState }
   }
+  // Another tab saved while IndexedDB was being read. Its storage event may
+  // not have arrived yet, so hand that copy over rather than let the first
+  // save here replace it unseen.
+  if (localRaw !== openedRaw) return { kind: 'local-changed', state: localState }
   return { kind: 'keep' }
 }
 
@@ -291,13 +296,22 @@ export async function keepCopyForRecovery(state: AppState): Promise<void> {
 
 /** Keep an in-memory planner that could not be saved normally (the
  * background check failed after the user changed something) beside the
- * untouched saved copies. Best effort: returns false if storage refused. */
-export function keepUnsavedForRecovery(state: AppState): boolean {
+ * untouched saved copies. The localStorage copy is written synchronously
+ * (before the first await), so it also works from a pagehide handler. A full
+ * localStorage, the usual reason the stores diverge, falls back to an
+ * IndexedDB recovery record. Resolves false only if neither store took it. */
+export async function keepUnsavedForRecovery(state: AppState): Promise<boolean> {
+  const snapshot = { ...state, version: CURRENT_VERSION }
   try {
-    preserveLocalForRecovery(JSON.stringify({ ...state, version: CURRENT_VERSION }))
+    preserveLocalForRecovery(JSON.stringify(snapshot))
     return true
   } catch {
-    return false
+    try {
+      await preserveStateForRecoveryInIdb(snapshot)
+      return true
+    } catch {
+      return false
+    }
   }
 }
 
