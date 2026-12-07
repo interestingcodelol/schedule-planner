@@ -1,0 +1,20 @@
+// The planner's permanent address: an assets-only Worker (no server code).
+// Build with the default base path (`npm run build`), then `npx wrangler deploy`.
+// See docs/address-migration.md for the full sequence.
+{
+  "name": "schedule-planner",
+  "compatibility_date": "2026-12-01",
+  "assets": {
+    "directory": "./dist",
+    // Unknown paths serve index.html, matching the 404.html fallback the
+    // previous address uses, so deep links keep working.
+    "not_found_handling": "single-page-application",
+    // Serve migrate.html as-is (no redirect to /migrate), so the move's
+    // receiver loads in one request.
+    "html_handling": "none"
+  },
+  "routes": [{ "pattern": "planner.koenvandenbrand.com", "custom_domain": true }],
+  // No *.workers.dev address: a second origin would have its own empty
+  // storage, where a planner could end up split from the real one.
+  "workers_dev": false
+}

@@ -2,9 +2,9 @@ import type { AppState } from './types'
 import { loadStateFromIdb, loadLegacyStateFromIdb, hasV2MigrationInIdb, preserveStateForRecoveryInIdb, saveStateToIdb, clearIdbState } from './indexedDb'
 import { showToast } from './toastBus'
 
-const STORAGE_KEY = 'schedule-planner-state-v2'
-const LEGACY_STORAGE_KEYS = ['schedule-planner-state-v1', 'leave-lens-state-v1']
-const MIGRATION_KEY = 'schedule-planner-v2-initialized'
+export const STORAGE_KEY = 'schedule-planner-state-v2'
+export const LEGACY_STORAGE_KEYS = ['schedule-planner-state-v1', 'leave-lens-state-v1']
+export const MIGRATION_KEY = 'schedule-planner-v2-initialized'
 const LAST_EXPORT_KEY = 'schedule-planner-last-export'
 /** Current schema version. Imported by migrate.ts (the single owner of the
  *  upgrade logic) so the constant lives in one place. */

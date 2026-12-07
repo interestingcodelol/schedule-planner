@@ -1,0 +1,7 @@
+# Response headers for the permanent address (Cloudflare Workers static assets).
+# Do NOT add Cross-Origin-Opener-Policy here: the move from the previous address
+# relies on the receiver window keeping its link to the window that opened it.
+/*
+  X-Content-Type-Options: nosniff
+  Referrer-Policy: strict-origin-when-cross-origin
+  Content-Security-Policy: frame-ancestors 'none'

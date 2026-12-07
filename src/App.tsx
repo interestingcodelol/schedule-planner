@@ -19,6 +19,7 @@ import { applyDebit, applyRefund, applyBreakdownRefund } from './lib/balances'
 import { unbookPlannedEntry, unbookPlannedDates, preparePlannedEdit } from './lib/plannedLedger'
 import { countWorkDays } from './lib/projection'
 import { parseISO } from 'date-fns'
+import { showMoveNoticeOnce } from './migration/moveNotice'
 
 const CATCH_UP_HISTORY_LIMIT = 50
 const r2 = (n: number) => Math.round(n * 100) / 100
@@ -213,6 +214,15 @@ export default function App() {
       saveState(state)
     }
   }, [state, hydration])
+
+  // After a move to the permanent address kept a second copy of a planner,
+  // say so once (with that copy as a download) when the dashboard is up.
+  const dashboardReady = hydration === 'ready' && state !== null
+  useEffect(() => {
+    if (!dashboardReady) return
+    const t = window.setTimeout(showMoveNoticeOnce, 1000)
+    return () => window.clearTimeout(t)
+  }, [dashboardReady])
 
   // Dark mode only — light mode was removed. Always apply the dark class
   // regardless of any previously-stored theme value.

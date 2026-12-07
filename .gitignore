@@ -48,3 +48,7 @@ pnpm-debug.log*
 # Browser verification artifacts
 /test-results/
 /playwright-report/
+
+# Address-move end-to-end builds (npm run test:move)
+/.move-e2e/
+.wrangler
