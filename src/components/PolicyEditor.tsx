@@ -219,9 +219,10 @@ export function PolicyEditor({ policy, onChange }: Props) {
               onChange={(e) =>
                 onChange({
                   ...policy,
-                  hoursPerWorkDay: clampPositive(
-                    Number(e.target.value),
-                    policy.hoursPerWorkDay,
+                  // The loader rejects more than 24, so never save it.
+                  hoursPerWorkDay: Math.min(
+                    24,
+                    clampPositive(Number(e.target.value), policy.hoursPerWorkDay),
                   ),
                 })
               }

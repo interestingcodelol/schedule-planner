@@ -2,7 +2,12 @@ import { addDays, addYears, differenceInYears, endOfYear, format, parseISO } fro
 import type { AppState } from './types'
 import { computeHolidayDates, getHolidayName } from './holidays'
 import { getNowInZone } from './timeUtils'
-import { accrualForPeriod, bankPayoutDates, computeAccrualTier, firstPaydayOnOrAfter } from './projection'
+import {
+  accrualForPeriod,
+  annualDate,
+  bankPayoutDates, computeAccrualTier,
+  firstPaydayOnOrAfter,
+} from './projection'
 
 export type IcalExportOptions = {
   /** Scheduled future time off + logged past absences (toggled separately
@@ -261,11 +266,10 @@ function buildEvents(state: AppState, opts: IcalExportOptions): RawEvent[] {
     const startYear = today.getFullYear()
     const endYear = horizon.getFullYear()
     for (let y = startYear; y <= endYear; y++) {
-      const anchor = parseISO(
-        `${y}-${String(state.policy.carryoverPayoutDate.month).padStart(
-          2,
-          '0',
-        )}-${String(state.policy.carryoverPayoutDate.day).padStart(2, '0')}`,
+      const anchor = annualDate(
+        y,
+        state.policy.carryoverPayoutDate.month,
+        state.policy.carryoverPayoutDate.day,
       )
       const payoutDate = firstPaydayOnOrAfter(lastPayday, state.policy.payPeriodLengthDays, anchor)
       if (payoutDate < today || payoutDate > horizon) continue
@@ -301,9 +305,7 @@ function buildEvents(state: AppState, opts: IcalExportOptions): RawEvent[] {
     const seenDates = new Set<string>()
     for (let y = startYear - 1; y <= endYear; y++) {
       for (const anchor of anchors) {
-        const triggerDate = parseISO(
-          `${y}-${String(anchor.date.month).padStart(2, '0')}-${String(anchor.date.day).padStart(2, '0')}`,
-        )
+        const triggerDate = annualDate(y, anchor.date.month, anchor.date.day)
         const payoutDate = exact
           ? triggerDate
           : firstPaydayOnOrAfter(lastPayday, state.policy.payPeriodLengthDays, triggerDate)

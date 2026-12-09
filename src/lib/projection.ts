@@ -45,6 +45,18 @@ function isoMidnight(year: number, month: number, day: number): Date {
   return new Date(year, month - 1, day)
 }
 
+/** A yearly policy date ("Feb 1", "Dec 31") in a given year, at local midnight.
+ *  The policy editor allows Feb 29, so in a non-leap year the day is clamped to
+ *  the month's last day (Feb 28) instead of rolling into March. Every yearly
+ *  anchor (carry-over payout, bank payout) goes through this so projection,
+ *  catch-up and calendar export agree on the date. */
+export function annualDate(year: number, month: number, day: number): Date {
+  const lastDay = new Date(year, month, 0).getDate()
+  return new Date(year, month - 1, Math.min(Math.max(1, day), lastDay))
+}
+
+const isValidDate = (d: Date): boolean => !Number.isNaN(d.getTime())
+
 function applyDeduction(
   hours: number,
   source: 'vacation' | 'sick' | 'bank' | 'any',
@@ -458,6 +470,11 @@ export function firstPaydayOnOrAfter(
   anchor: Date,
 ): Date {
   const period = Math.max(1, periodDays)
+  // An invalid date compares false both ways, so the walks below would never
+  // end. Fail loudly instead of freezing the tab.
+  if (!isValidDate(lastPayday) || !isValidDate(anchor)) {
+    throw new RangeError('firstPaydayOnOrAfter: invalid date')
+  }
   let payday = startOfDay(lastPayday)
   // The anchor can sit BEFORE lastPayday (e.g. a Feb 1 carryover anchor with a
   // May lastPayday). A forward-only walk would never run and return lastPayday
@@ -489,7 +506,7 @@ export function bankPayoutDates(
   const out: Date[] = []
   for (let y = fromYear; y <= toYear; y++) {
     for (const anchor of [policy.bankHoursPayoutStart, policy.bankHoursPayoutEnd]) {
-      const trigger = isoMidnight(y, anchor.month, anchor.day)
+      const trigger = annualDate(y, anchor.month, anchor.day)
       const date =
         policy.bankHoursPayoutTiming === 'exact_date'
           ? trigger
@@ -513,7 +530,7 @@ export function getCarryoverPayoutDate(
   year: number,
 ): Date | null {
   if (state.policy.carryoverCapStrategy === 'unlimited') return null
-  const anchor = isoMidnight(
+  const anchor = annualDate(
     year,
     state.policy.carryoverPayoutDate.month,
     state.policy.carryoverPayoutDate.day,
@@ -886,7 +903,7 @@ export function projectBalance(
     // The policy date is an anchor ("Feb 1" by default); the actual event
     // fires on the first payday on or after that date so it lands on a real
     // pay cycle rather than a random calendar day.
-    const anchor = isoMidnight(
+    const anchor = annualDate(
       y,
       state.policy.carryoverPayoutDate.month,
       state.policy.carryoverPayoutDate.day,
@@ -1311,6 +1328,10 @@ export function getNextPayday(
   today: Date = startOfDay(new Date()),
 ): Date {
   const period = Math.max(1, periodDays)
+  // An invalid date never compares after today, so the walk would never end.
+  if (!isValidDate(lastPayday) || !isValidDate(today)) {
+    throw new RangeError('getNextPayday: invalid date')
+  }
   let next = addDays(lastPayday, period)
   while (!isAfter(next, today)) {
     next = addDays(next, period)

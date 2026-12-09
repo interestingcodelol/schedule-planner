@@ -6,6 +6,7 @@ import {
   clearState,
   subscribeToCrossTabUpdates,
   describeRestoredBackup,
+  validateImportedState,
 } from './lib/storage'
 import { SetupWizard } from './components/SetupWizard'
 import { Dashboard } from './components/Dashboard'
@@ -77,6 +78,16 @@ function balancesChanged(
     prev.lastPaydayDate !== next.lastPaydayDate ||
     prev.hireDate !== next.hireDate
   )
+}
+
+
+/** Apply a settings edit only if the result is something the loader accepts.
+ *  An edit the loader would reject (a cleared date field, hours per day over
+ *  24) would otherwise be saved and leave the app stuck on the recovery screen
+ *  after a reload. A rejected edit leaves the field showing the old value. */
+function keepIfLoadable<T extends { state: AppState | null }>(prev: T, next: AppState): T {
+  if (prev.state && validateImportedState(prev.state) && !validateImportedState(next)) return prev
+  return { ...prev, state: next }
 }
 
 export default function App() {
@@ -263,7 +274,7 @@ export default function App() {
           nextProfile.lastSyncDate =
             prevSync && prevSync > zonedToday ? prevSync : zonedToday
         }
-        return { ...prev, state: { ...prev.state, profile: nextProfile } }
+        return keepIfLoadable(prev, { ...prev.state, profile: nextProfile })
       })
     },
     [],
@@ -273,7 +284,10 @@ export default function App() {
     (updates: Partial<AppState['policy']>) => {
       setAppData((prev) => {
         if (!prev.state) return prev
-        return { ...prev, state: { ...prev.state, policy: { ...prev.state.policy, ...updates } } }
+        return keepIfLoadable(prev, {
+          ...prev.state,
+          policy: { ...prev.state.policy, ...updates },
+        })
       })
     },
     [],

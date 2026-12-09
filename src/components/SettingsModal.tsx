@@ -1,5 +1,5 @@
 import { useRef, useState, useEffect } from 'react'
-import { format, parseISO } from 'date-fns'
+import { format, isValid, parseISO } from 'date-fns'
 import {
   X,
   Download,
@@ -27,6 +27,15 @@ import { COMMON_TIMEZONES } from '../lib/timeUtils'
 import { useFocusTrap } from '../lib/useFocusTrap'
 import { downloadIcal, DEFAULT_ICAL_OPTIONS, type IcalExportOptions } from '../lib/icalExport'
 import { showToast } from '../lib/toastBus'
+
+const isIsoDate = (v: string): boolean => /^\d{4}-\d{2}-\d{2}$/.test(v) && isValid(parseISO(v))
+/** A balance typed into Settings: a finite number of hours, not below zero
+ *  (the same rule as the setup wizard). A cleared field is 0, so the number
+ *  can be deleted and retyped. null means "ignore this keystroke". */
+const hoursInput = (v: string): number | null => {
+  const n = Number(v)
+  return Number.isFinite(n) && n >= 0 ? n : null
+}
 
 type Props = {
   onClose: () => void
@@ -281,7 +290,10 @@ export function SettingsModal({ onClose }: Props) {
                 <input
                   type="date"
                   value={state.profile.hireDate}
-                  onChange={(e) => updateProfile({ hireDate: e.target.value })}
+                  onChange={(e) => {
+                    // A cleared field sends ''; keep the saved date instead.
+                    if (isIsoDate(e.target.value)) updateProfile({ hireDate: e.target.value })
+                  }}
                   max={format(new Date(), 'yyyy-MM-dd')}
                   className={inputClass}
                 />
@@ -301,9 +313,10 @@ export function SettingsModal({ onClose }: Props) {
                     step="0.01"
                     min="0"
                     value={state.profile.currentVacationHours}
-                    onChange={(e) =>
-                      updateProfile({ currentVacationHours: Number(e.target.value) })
-                    }
+                    onChange={(e) => {
+                      const hours = hoursInput(e.target.value)
+                      if (hours !== null) updateProfile({ currentVacationHours: hours })
+                    }}
                     className={inputClass}
                   />
                 </div>
@@ -316,9 +329,10 @@ export function SettingsModal({ onClose }: Props) {
                     step="0.01"
                     min="0"
                     value={state.profile.currentSickHours}
-                    onChange={(e) =>
-                      updateProfile({ currentSickHours: Number(e.target.value) })
-                    }
+                    onChange={(e) => {
+                      const hours = hoursInput(e.target.value)
+                      if (hours !== null) updateProfile({ currentSickHours: hours })
+                    }}
                     className={inputClass}
                   />
                 </div>
@@ -331,9 +345,10 @@ export function SettingsModal({ onClose }: Props) {
                     step="0.01"
                     min="0"
                     value={state.profile.currentBankHours}
-                    onChange={(e) =>
-                      updateProfile({ currentBankHours: Number(e.target.value) })
-                    }
+                    onChange={(e) => {
+                      const hours = hoursInput(e.target.value)
+                      if (hours !== null) updateProfile({ currentBankHours: hours })
+                    }}
                     className={inputClass}
                   />
                 </div>
@@ -345,7 +360,9 @@ export function SettingsModal({ onClose }: Props) {
                 <input
                   type="date"
                   value={state.profile.lastPaydayDate}
-                  onChange={(e) => updateProfile({ lastPaydayDate: e.target.value })}
+                  onChange={(e) => {
+                    if (isIsoDate(e.target.value)) updateProfile({ lastPaydayDate: e.target.value })
+                  }}
                   max={format(new Date(), 'yyyy-MM-dd')}
                   className={inputClass}
                 />

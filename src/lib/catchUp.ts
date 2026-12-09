@@ -16,6 +16,7 @@ import type {
 } from './types'
 import {
   accrualForPeriod,
+  annualDate,
   bankPayoutDates,
   computeAccrualTier,
   firstPaydayOnOrAfter,
@@ -259,7 +260,7 @@ export function catchUpState(state: AppState, now: Date = new Date()): CatchUpRe
   // --- Carryover-cap payouts ---------------------------------------------
   if (state.policy.carryoverCapStrategy !== 'unlimited') {
     for (let y = startYear; y <= endYear; y++) {
-      const anchor = isoMidnight(
+      const anchor = annualDate(
         y,
         state.policy.carryoverPayoutDate.month,
         state.policy.carryoverPayoutDate.day,
