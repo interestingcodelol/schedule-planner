@@ -1,6 +1,6 @@
 import { addDays, format, parseISO } from 'date-fns'
 import { projectBalance } from './projection'
-import type { AppState } from './types'
+import type { AppState, ProjectionEvent } from './types'
 
 export type ForecastMode = 'vacation' | 'sick'
 
@@ -46,14 +46,15 @@ export function forecastSamples(
   if (rangeEnd > yearEnd) dates.push(yearEnd)
   dates.push(...extraDates)
 
-  for (const event of projectBalance(state, rangeEnd).events) {
+  const projection = projectBalance(state, rangeEnd)
+  for (const event of projection.events) {
     const day = parseISO(event.date)
     if (day <= today || day > rangeEnd) continue
     dates.push(addDays(day, -1), day)
   }
 
   const seen = new Set<string>()
-  return dates
+  const sorted = dates
     .sort((a, b) => a.getTime() - b.getTime())
     .filter((d) => {
       const iso = format(d, 'yyyy-MM-dd')
@@ -61,5 +62,38 @@ export function forecastSamples(
       seen.add(iso)
       return true
     })
-    .map((d) => ({ date: d, value: forecastValueAt(state, mode, d) }))
+  return valuesFromProjection(state, mode, today, sorted, projection.events)
 }
+
+/** Read every sample from the one projection to the horizon instead of
+ *  re-projecting per sample (2–3x the cost on a busy plan). The projection
+ *  walks events in order from the stored balances, so the balance on a day is
+ *  the running balance after that day's last event. Today itself is the
+ *  current balance, which is what a projection to today returns. */
+function valuesFromProjection(
+  state: AppState,
+  mode: ForecastMode,
+  today: Date,
+  dates: Date[],
+  events: ProjectionEvent[],
+): ForecastSample[] {
+  let vacation = state.profile.currentVacationHours
+  let sick = state.profile.currentSickHours
+  let next = 0
+  const todayIso = format(today, 'yyyy-MM-dd')
+  return dates.map((date) => {
+    const iso = format(date, 'yyyy-MM-dd')
+    if (iso <= todayIso) return { date, value: forecastValueAt(state, mode, date) }
+    for (; next < events.length && events[next].date <= iso; next++) {
+      const e = events[next]
+      if (e.type === 'sick_grant') sick = e.runningBalance
+      else {
+        vacation = e.runningBalance
+        if (e.drawn) sick -= e.drawn.sick
+      }
+    }
+    return { date, value: r2(mode === 'vacation' ? vacation : sick) }
+  })
+}
+
+const r2 = (n: number): number => Math.round(n * 100) / 100

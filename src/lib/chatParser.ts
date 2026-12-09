@@ -140,7 +140,6 @@ function getNthWeekOfMonth(month: number, n: number, year: number): { start: Dat
 }
 
 function tryParseDate(text: string, today: Date): Date | null {
-  const thisYear = today.getFullYear()
   const cleaned = text.replace(/(st|nd|rd|th)\b/gi, '').trim()
 
   // "4/10" or "04/10"
@@ -148,9 +147,9 @@ function tryParseDate(text: string, today: Date): Date | null {
   if (slashShort) {
     const m = parseInt(slashShort[1]) - 1
     const d = parseInt(slashShort[2])
-    if (m >= 0 && m <= 11 && isRealDay(thisYear, m, d)) {
-      const date = new Date(thisYear, m, d)
-      return date < today ? new Date(thisYear + 1, m, d) : date
+    if (m >= 0 && m <= 11) {
+      const date = nextOccurrence(m, d, today)
+      if (date) return date
     }
   }
 
@@ -168,11 +167,8 @@ function tryParseDate(text: string, today: Date): Date | null {
   if (monthDay) {
     const m = MONTH_MAP[monthDay[1].toLowerCase()]
     if (m !== undefined) {
-      const day = parseInt(monthDay[2])
-      if (isRealDay(thisYear, m, day)) {
-        const d = new Date(thisYear, m, day)
-        return d < today ? new Date(thisYear + 1, m, day) : d
-      }
+      const date = nextOccurrence(m, parseInt(monthDay[2]), today)
+      if (date) return date
     }
   }
 
@@ -181,11 +177,8 @@ function tryParseDate(text: string, today: Date): Date | null {
   if (dayMonth) {
     const m = MONTH_MAP[dayMonth[2].toLowerCase()]
     if (m !== undefined) {
-      const day = parseInt(dayMonth[1])
-      if (isRealDay(thisYear, m, day)) {
-        const d = new Date(thisYear, m, day)
-        return d < today ? new Date(thisYear + 1, m, day) : d
-      }
+      const date = nextOccurrence(m, parseInt(dayMonth[1]), today)
+      if (date) return date
     }
   }
 
@@ -199,13 +192,21 @@ function tryParseDate(text: string, today: Date): Date | null {
   return null
 }
 
-/** Is day `d` of month `m` (0-based) a real date? new Date() silently rolls
- *  "Feb 30" into March. Feb 29 counts in any year: a date with no year typed
- *  rolls to whichever year it falls in. */
+/** Is day `d` of month `m` (0-based) a real date in `year`? new Date()
+ *  silently rolls "Feb 30" into March. */
 function isRealDay(year: number, m: number, d: number): boolean {
-  if (d < 1) return false
-  const lastDay = m === 1 ? 29 : new Date(year, m + 1, 0).getDate()
-  return d <= lastDay && new Date(year, m, d).getMonth() === m
+  return d >= 1 && d <= new Date(year, m + 1, 0).getDate()
+}
+
+/** The next month/day on or after today when no year was typed. Feb 29 goes
+ *  to the next leap year that has it, so "feb 29" always answers. */
+function nextOccurrence(m: number, d: number, today: Date): Date | null {
+  for (let year = today.getFullYear(); year <= today.getFullYear() + 8; year++) {
+    if (!isRealDay(year, m, d)) continue
+    const date = new Date(year, m, d)
+    if (date >= today) return date
+  }
+  return null
 }
 
 /** Week `ord` of `month` this year, or next year once that week has fully
@@ -245,11 +246,15 @@ function hasExplicitDate(text: string, today: Date): boolean {
   // A month name followed by a day ("dec 21-23", "December 31") or a numeric
   // month/day ("4/15") names a date even when it is part of a range.
   const monthDay = new RegExp(`\\b(?:${Object.keys(MONTH_MAP).join('|')})\\s+\\d{1,2}\\b`)
-  if (monthDay.test(text) || /\b\d{1,2}\/\d{1,2}\b/.test(text)) return true
+  if (monthDay.test(text)) return true
+  // Not dates: fractions of a day ("1/2 day", "half 3/4 days") and
+  // hyphenated hour ranges ("9-5"). A day name in the text then still wins.
+  const notADate = /^\d{1,2}-\d{1,2}$/
   const tokens = text.replace(/[,?!.]/g, '').split(/\s+/)
+  const isFraction = (i: number) => /^\d\/\d$/.test(tokens[i]) && /^(?:day|days|hr|hrs|hour|hours)$/.test(tokens[i + 1] ?? '')
   return tokens.some(
     (t, i) =>
-      (/\d/.test(t) && tryParseDate(t, today) !== null) ||
+      (/\d/.test(t) && !notADate.test(t) && !isFraction(i) && tryParseDate(t, today) !== null) ||
       (i + 1 < tokens.length && /\d/.test(tokens[i + 1]) && tryParseDate(`${t} ${tokens[i + 1]}`, today) !== null),
   )
 }

@@ -128,3 +128,23 @@ describe('ChatAssistant focus', () => {
     opener.remove()
   })
 })
+
+describe('ChatAssistant locked overlap', () => {
+  it('does not mark the reply added when locked time off now covers those dates', () => {
+    const ctx = vi.mocked(useAppState)()
+    vi.mocked(useAppState).mockReturnValue({
+      ...ctx,
+      state: {
+        ...ctx.state,
+        plannedVacations: [{ id: 'l', startDate: '2026-04-23', endDate: '2026-04-23', hourSource: 'any', locked: true }],
+      },
+    })
+    render(<ChatAssistant onClose={vi.fn()} />)
+    send('plan tomorrow')
+    finishResponse()
+    fireEvent.click(screen.getByRole('button', { name: 'Add to calendar' }))
+    expect(addVacation).not.toHaveBeenCalled()
+    expect(screen.getByText(/overlap time off you locked/)).toBeInTheDocument()
+  })
+})
+

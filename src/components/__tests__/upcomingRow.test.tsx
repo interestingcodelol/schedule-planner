@@ -98,4 +98,20 @@ describe('Upcoming row', () => {
       endDate: '2026-10-02',
     })
   })
+
+  // Back early: an under-way trip could not end before today, so today's
+  // recorded day could not be refunded without deleting the whole trip.
+  it('lets a trip under way end early, but not gain days before today', () => {
+    const { ctx } = renderRow({ ...trip, startDate: '2026-09-25', endDate: '2026-10-02' })
+    fireEvent.click(screen.getByTitle('Edit dates'))
+    const [start, end] = document.querySelectorAll<HTMLInputElement>('input[type="date"]')
+    fireEvent.change(start, { target: { value: '2026-09-24' } })
+    fireEvent.click(screen.getByText('Save dates'))
+    expect(ctx.updateVacation).not.toHaveBeenCalled()
+    expect(screen.getByText(/Choose today or a future date/)).toBeTruthy()
+    fireEvent.change(start, { target: { value: '2026-09-28' } })
+    fireEvent.change(end, { target: { value: '2026-09-28' } })
+    fireEvent.click(screen.getByText('Save dates'))
+    expect(ctx.updateVacation).toHaveBeenCalledWith('t1', { startDate: '2026-09-28', endDate: '2026-09-28' })
+  })
 })

@@ -85,9 +85,10 @@ export function UpcomingVacationRow({ vacation, onJump }: Props) {
     // Same rule as the planner: plans are for today onward; past days are
     // logged from the calendar. Moving a plan into the past used to be
     // accepted and was then silently recorded against the balance. A trip
-    // already under way keeps its original start.
+    // already under way may shrink (back early: recorded days are refunded)
+    // but may not gain days before today.
     const todayIso = format(today, 'yyyy-MM-dd')
-    if ((editStart < todayIso && editStart !== vacation.startDate) || editEnd < todayIso) {
+    if (editStart < todayIso && editStart < vacation.startDate) {
       setEditError('Choose today or a future date. Use the calendar to log past absences.')
       return
     }

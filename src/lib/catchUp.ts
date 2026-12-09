@@ -169,7 +169,11 @@ export function catchUpState(state: AppState, now: Date = new Date()): CatchUpRe
   const payoutsSettledIso = payoutsSettledThrough(state.profile) ?? lastSyncIso
   const payoutsSettled = startOfDay(parseISO(payoutsSettledIso))
   const yesterdayIso = format(addDays(today, -1), 'yyyy-MM-dd')
-  const isPayoutDue = (d: Date) => isAfter(d, payoutsSettled) && isBefore(d, today)
+  let payoutWaitsToday = false
+  const isPayoutDue = (d: Date) => {
+    if (format(d, 'yyyy-MM-dd') === todayIso && isAfter(d, payoutsSettled)) payoutWaitsToday = true
+    return isAfter(d, payoutsSettled) && isBefore(d, today)
+  }
 
   const lastPayday = parseISO(state.profile.lastPaydayDate)
   const hireDate = parseISO(state.profile.hireDate)
@@ -471,14 +475,20 @@ export function catchUpState(state: AppState, now: Date = new Date()): CatchUpRe
           }
         })
 
+  // Only a payout waiting on today needs the marker; otherwise everything is
+  // settled through lastSyncDate (= today), the default when it is absent.
+  const { payoutsSettledThrough: _settled, ...profileRest } = state.profile
+  void _settled
   const newProfile: UserProfile = {
-    ...state.profile,
+    ...profileRest,
     currentVacationHours: r2(pools.vacation),
     currentSickHours: r2(pools.sick),
     currentBankHours: r2(pools.bank),
     lastPaydayDate: format(mostRecentPayday, 'yyyy-MM-dd'),
     lastSyncDate: todayIso,
-    payoutsSettledThrough: payoutsSettledIso > yesterdayIso ? payoutsSettledIso : yesterdayIso,
+    ...(payoutWaitsToday
+      ? { payoutsSettledThrough: yesterdayIso }
+      : {}),
   }
 
   const newBankHoursLog =

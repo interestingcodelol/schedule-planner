@@ -117,4 +117,28 @@ describe('forecastSamples: the drawn line is the exact balance on every day', ()
       expectLineMatchesEveryDay(makeState(today), mode, today, rangeEnd)
     })
   })
+
+  describe('busy plan: bank, carry-over payout, sick forfeit, Auto drawing sick', () => {
+    const today = new Date(2025, 10, 20)
+    const rangeEnd = new Date(2026, 11, 31)
+    beforeEach(() => {
+      vi.useFakeTimers()
+      vi.setSystemTime(new Date('2025-11-20T15:00:00Z'))
+    })
+    function busy(): AppState {
+      const state = makeState(today)
+      state.profile = { ...state.profile, currentVacationHours: 150, currentSickHours: 70, currentBankHours: 12 }
+      state.plannedVacations = [
+        ...state.plannedVacations,
+        { id: 'd', startDate: '2026-01-12', endDate: '2026-01-30', hourSource: 'any', locked: false },
+        { id: 'e', startDate: '2026-03-02', endDate: '2026-03-27', hourSource: 'any', locked: false },
+        { id: 'f', startDate: '2026-07-06', endDate: '2026-07-08', hourSource: 'sick', hoursPerDay: 4, locked: false },
+      ]
+      state.bankHoursLog = [{ id: 'b', date: '2026-02-03', hours: 6, appliedToBalance: false }]
+      return state
+    }
+    it.each<ForecastMode>(['vacation', 'sick'])('%s', (mode) => {
+      expectLineMatchesEveryDay(busy(), mode, today, rangeEnd)
+    })
+  })
 })

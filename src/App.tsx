@@ -66,6 +66,23 @@ function reconcile(state: AppState): AppState {
   return appendCatchUpHistory(state, result)
 }
 
+/** Has a bank payout already settled into the stored balance paid out hours
+ *  banked on `entryDate`? A payout zeroes everything banked through its own
+ *  date, so an entry on the payout day counts as paid out. */
+function bankEntryPaidOut(state: AppState, entryDate: string): boolean {
+  const settled =
+    payoutsSettledThrough(state.profile) ?? getNowInZone(state.profile.timezone || 'America/New_York').isoDate
+  return bankPayoutDates(
+    state.policy,
+    parseISO(state.profile.lastPaydayDate),
+    Number(entryDate.slice(0, 4)) - 1,
+    Number(settled.slice(0, 4)) + 1,
+  ).some((d) => {
+    const iso = format(d, 'yyyy-MM-dd')
+    return iso >= entryDate && iso <= settled
+  })
+}
+
 /** Field-level identity check: did any of the user-visible balance fields
  *  change? Used to know when to bump lastSyncDate on a manual edit. */
 function balancesChanged(
@@ -507,6 +524,9 @@ export default function App() {
       const tz = prev.state.profile.timezone || 'America/New_York'
       const todayIso = getNowInZone(tz).isoDate
       const isFuture = entry.date > todayIso
+      // Re-adding an entry a settled payout already covered (Undo after a
+      // delete) must not credit hours the payout zeroed.
+      const credit = !isFuture && !bankEntryPaidOut(prev.state, entry.date)
       const stamped: BankHoursEntry = { ...entry, appliedToBalance: !isFuture }
       return {
         ...prev,
@@ -514,9 +534,9 @@ export default function App() {
           ...prev.state,
           profile: {
             ...prev.state.profile,
-            currentBankHours: isFuture
-              ? prev.state.profile.currentBankHours
-              : prev.state.profile.currentBankHours + entry.hours,
+            currentBankHours: credit
+              ? prev.state.profile.currentBankHours + entry.hours
+              : prev.state.profile.currentBankHours,
           },
           bankHoursLog: [...prev.state.bankHoursLog, stamped],
         },
@@ -533,20 +553,10 @@ export default function App() {
       // Future-dated entries that never reached their date weren't applied,
       // so removing them shouldn't affect the running total.
       const wasApplied = entry.appliedToBalance !== false
-      // If a bank payout already recorded after this entry's date paid its
-      // hours out, the balance no longer holds them: subtracting again drove
-      // the bank negative. Completed payouts aren't reopened (balance model).
-      const syncedThrough = payoutsSettledThrough(prev.state.profile) ?? getNowInZone(prev.state.profile.timezone || 'America/New_York').isoDate
-      const entryYear = Number(entry.date.slice(0, 4))
-      const paidOutSince = bankPayoutDates(
-        prev.state.policy,
-        parseISO(prev.state.profile.lastPaydayDate),
-        entryYear - 1,
-        Number(syncedThrough.slice(0, 4)) + 1,
-      ).some((d) => {
-        const iso = format(d, 'yyyy-MM-dd')
-        return iso > entry.date && iso <= syncedThrough
-      })
+      // If a settled bank payout already paid this entry's hours out, the
+      // balance no longer holds them: subtracting again drove the bank
+      // negative. Completed payouts aren't reopened (balance model).
+      const paidOutSince = bankEntryPaidOut(prev.state, entry.date)
       return {
         ...prev,
         state: {

@@ -2,6 +2,7 @@ import { useState, useRef, useEffect } from 'react'
 import { X, Send, CalendarPlus, RotateCcw, Maximize2, Minimize2, Sparkles } from 'lucide-react'
 import { useAppState } from '../context'
 import { processChat, type ChatResponse } from '../lib/chatParser'
+import { planAddition } from '../lib/plannedMerge'
 
 type Message = {
   id: string
@@ -131,15 +132,29 @@ export function ChatAssistant({ onClose }: { onClose: () => void }) {
       addedMessages.current.has(msg.id)
     )
       return
-    addedMessages.current.add(msg.id)
-    addVacation({
+    const vacation = {
       id: crypto.randomUUID(),
       startDate: msg.action.startDate,
       endDate: msg.action.endDate,
       hourSource: msg.action.hourSource ?? 'any',
       note: msg.action.note,
       locked: false,
-    })
+    }
+    // Time off locked since the reply was given would refuse the add; say so
+    // here instead of marking the message added.
+    if (planAddition(state, vacation).kind === 'locked') {
+      setMessages((prev) => [
+        ...prev,
+        {
+          id: 'locked-' + Date.now(),
+          role: 'assistant',
+          text: 'Not added: those dates overlap time off you locked. Unlock it first, then add again.',
+        },
+      ])
+      return
+    }
+    addedMessages.current.add(msg.id)
+    addVacation(vacation)
     setMessages((prev) => prev.map((m) => (m.id === msg.id ? { ...m, actionTaken: true } : m)))
   }
 

@@ -118,4 +118,19 @@ describe('chat answers dated questions about those dates', () => {
     expect(r.text).toMatch(/already planned/)
     expect(r.action).toMatchObject({ startDate: '2026-12-21', endDate: '2026-12-23' })
   })
+
+  it('a fraction of a day or an hour range is not a date', () => {
+    on('2026-12-09')
+    expect(range('1/2 day this friday')).toBe('2026-12-11..2026-12-11')
+    expect(range('next tuesday 1/2 day')).toBe('2026-12-15..2026-12-15')
+    expect(range('next monday 9-5')).toBe('2026-12-14..2026-12-14')
+    expect(range('take 4/15 off')).toBe('2027-04-15..2027-04-15')
+  })
+
+  it('"feb 29" with no year goes to the next leap year', () => {
+    on('2027-12-09')
+    expect(range('feb 29')).toBe('2028-02-29..2028-02-29')
+    expect(range('2/29')).toBe('2028-02-29..2028-02-29')
+    expect(range('feb 30')).toMatch(/^no action/)
+  })
 })

@@ -18,10 +18,12 @@ vi.mock('../../lib/storage', async (orig) => ({
 }))
 vi.mock('../UpdateBanner', () => ({
   UpdateBanner: () => {
-    const { removeBankHours, state } = useAppState()
+    const { removeBankHours, addBankHours, state } = useAppState()
     return (
       <>
         <button onClick={() => removeBankHours('dec')}>remove-dec</button>
+        <button onClick={() => addBankHours({ id: 'dec', date: '2026-12-01', hours: 8 })}>undo-dec</button>
+        <button onClick={() => addBankHours({ id: 'jan', date: '2027-01-05', hours: 4 })}>undo-jan</button>
         <button onClick={() => removeBankHours('jan')}>remove-jan</button>
         <output>{state.profile.currentBankHours}</output>
       </>
@@ -80,4 +82,20 @@ it('removing an entry a payout already paid out leaves the balance alone', async
 
 it('removing an entry still in the bank subtracts it', async () => {
   expect(await removeAndRead('remove-jan')).toBe(0)
+})
+
+it('undoing that delete does not credit hours the payout already zeroed', async () => {
+  expect(await removeAndRead('remove-dec')).toBe(4)
+  await act(async () => {
+    fireEvent.click(screen.getByText('undo-dec'))
+  })
+  expect(Number(screen.getByRole('status').textContent)).toBe(4)
+})
+
+it('undoing a delete of an entry still banked restores it', async () => {
+  expect(await removeAndRead('remove-jan')).toBe(0)
+  await act(async () => {
+    fireEvent.click(screen.getByText('undo-jan'))
+  })
+  expect(Number(screen.getByRole('status').textContent)).toBe(4)
 })
