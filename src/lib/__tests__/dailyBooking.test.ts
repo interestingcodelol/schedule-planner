@@ -78,11 +78,17 @@ describe('per-day scheduled PTO booking', () => {
     const original = initial([])
     const synced = book(original, '2026-06-16')
     expect(synced.profile.currentVacationHours).toBe(43.08)
+    // Payouts follow PTO on their date, so today's bank payout waits for
+    // the day to end and PTO booked later today still draws the bank first.
+    expect(synced.profile.currentBankHours).toBe(8)
     const added: AppState = { ...synced, plannedVacations: [trip({ startDate: '2026-06-16', endDate: '2026-06-16' })] }
     const booked = catchUpState(added)
-    expect(booked.state.profile.currentVacationHours).toBe(35.08)
+    expect(booked.state.profile.currentVacationHours).toBe(43.08)
+    expect(booked.state.profile.currentBankHours).toBe(0)
     expect(booked.events.map((e) => e.type)).toEqual(['vacation_deduction'])
     expect(catchUpState(booked.state).events).toEqual([])
+    // Booked before the payday's catch-up or after it: the same result.
+    expectBalancesEqual(booked.state, book(initial([trip({ startDate: '2026-06-16', endDate: '2026-06-16' })]), '2026-06-16'))
   })
 
   it('exposes future allocation after same-day accrual and before the bank payout', () => {

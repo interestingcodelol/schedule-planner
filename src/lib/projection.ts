@@ -23,6 +23,23 @@ import { getNowInZone } from './timeUtils'
 
 const DEFAULT_TZ = 'America/New_York'
 
+/** Last ISO date whose carry-over/bank payouts are already in the stored
+ *  balances (undefined only for unmigrated data, treated as settled). */
+export function payoutsSettledThrough(profile: AppState['profile']): string | undefined {
+  return profile.payoutsSettledThrough ?? profile.lastSyncDate
+}
+
+/** Is a payout dated `date` still ahead of the stored balances? Future dates
+ *  always are; one dated today is until catch-up settles it after the day,
+ *  because payouts run after that day's PTO (docs/balance-model.md). */
+export function isPayoutPending(state: AppState, date: Date, today: Date): boolean {
+  if (isAfter(date, today)) return true
+  const iso = format(date, 'yyyy-MM-dd')
+  if (iso !== format(today, 'yyyy-MM-dd')) return false
+  const settled = payoutsSettledThrough(state.profile)
+  return settled !== undefined && iso > settled
+}
+
 /** Round to 2 decimals at the API boundary. Accumulation stays full-precision;
  *  only the RETURNED numbers are rounded so the UI never shows a float tail
  *  like 71.53999999999999. */
@@ -660,7 +677,7 @@ export function getCarryoverOutlook(state: AppState): CarryoverOutlook {
       getCarryoverPayoutDate(state, today.getFullYear()),
       getCarryoverPayoutDate(state, today.getFullYear() + 1),
     ]
-      .filter((d): d is Date => d !== null && isAfter(d, today))
+      .filter((d): d is Date => d !== null && isPayoutPending(state, d, today))
       .sort((a, b) => a.getTime() - b.getTime())[0] ?? null
 
   if (!payoutDate) {
@@ -671,17 +688,23 @@ export function getCarryoverOutlook(state: AppState): CarryoverOutlook {
       projectedVacationAtPayout: getEffectiveCurrentBalances(state).vacation,
     }
   }
-  const proj = projectBalance(state, payoutDate)
+  // A payout still pending today only shows in a projection that runs past
+  // today (a projection to today is the current balance).
+  const payoutToday = !isAfter(payoutDate, today)
+  const proj = projectBalance(state, payoutToday ? addDays(today, 1) : payoutDate)
   const event = proj.events.find(
     (e) =>
       e.type === 'carryover_adjustment' &&
       e.date === format(payoutDate, 'yyyy-MM-dd'),
   )
+  const projectedPayout = event ? Math.abs(event.delta) : 0
   return {
     cap: carryoverCapForDate(state, payoutDate),
     payoutDate,
-    projectedPayout: event ? Math.abs(event.delta) : 0,
-    projectedVacationAtPayout: proj.vacationBalance,
+    projectedPayout,
+    projectedVacationAtPayout: payoutToday
+      ? r2(getEffectiveCurrentBalances(state).vacation - projectedPayout)
+      : proj.vacationBalance,
   }
 }
 
@@ -749,11 +772,13 @@ export function getNextBankPayout(state: AppState): BankPayoutOutlook {
     lastPayday,
     today.getFullYear(),
     today.getFullYear() + 2,
-  ).filter((d) => isAfter(d, today))
+  ).filter((d) => isPayoutPending(state, d, today))
   const payoutDate = candidates.sort((a, b) => a.getTime() - b.getTime())[0] ?? null
   if (!payoutDate) return { payoutDate: null, projectedPayout: 0 }
   const iso = format(payoutDate, 'yyyy-MM-dd')
-  const event = projectBalance(state, payoutDate).events.find(
+  // A payout pending today needs a projection that runs past today.
+  const horizon = isAfter(payoutDate, today) ? payoutDate : addDays(today, 1)
+  const event = projectBalance(state, horizon).events.find(
     (e) => e.type === 'bank_payout' && e.date === iso,
   )
   return { payoutDate, projectedPayout: event ? r2(Math.abs(event.delta)) : 0 }
@@ -920,7 +945,7 @@ export function projectBalance(
       state.policy.payPeriodLengthDays,
       anchor,
     )
-    if (isAfter(payoutDate, today) && !isAfter(payoutDate, target)) {
+    if (isPayoutPending(state, payoutDate, today) && !isAfter(payoutDate, target)) {
       pendingEvents.push({
         date: payoutDate,
         type: 'carryover_adjustment',
@@ -935,7 +960,7 @@ export function projectBalance(
   // banked as of that day. One extra year each side catches a payday that
   // rolls across a year boundary. Mirrors catchUp.ts exactly.
   for (const payoutDate of bankPayoutDates(state.policy, lastPayday, startYear - 1, endYear + 1)) {
-    if (!isAfter(payoutDate, today) || isAfter(payoutDate, target)) continue
+    if (!isPayoutPending(state, payoutDate, today) || isAfter(payoutDate, target)) continue
     pendingEvents.push({
       date: payoutDate,
       type: 'bank_payout',

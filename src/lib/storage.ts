@@ -503,6 +503,15 @@ export function validateImportedState(data: unknown): data is AppState {
   ) {
     return false
   }
+  // payoutsSettledThrough is newer still; absent means "same as lastSyncDate".
+  if (
+    profile.payoutsSettledThrough !== undefined &&
+    (typeof profile.payoutsSettledThrough !== 'string' ||
+      !isValidIsoDate(profile.payoutsSettledThrough) ||
+      (typeof profile.lastSyncDate === 'string' && profile.payoutsSettledThrough > profile.lastSyncDate))
+  ) {
+    return false
+  }
   // currentBankHours is optional in older exports; migration backfills to 0.
   if (
     profile.currentBankHours !== undefined &&

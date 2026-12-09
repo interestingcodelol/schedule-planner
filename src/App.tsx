@@ -19,7 +19,7 @@ import { migrateState } from './lib/migrate'
 import { applyDebit, applyRefund, applyBreakdownRefund } from './lib/balances'
 import { unbookPlannedEntry, unbookPlannedDates, preparePlannedEdit } from './lib/plannedLedger'
 import { planAddition } from './lib/plannedMerge'
-import { bankPayoutDates, countWorkDays } from './lib/projection'
+import { bankPayoutDates, countWorkDays, payoutsSettledThrough } from './lib/projection'
 import { format, parseISO } from 'date-fns'
 import { showMoveNoticeOnce } from './migration/moveNotice'
 
@@ -536,7 +536,7 @@ export default function App() {
       // If a bank payout already recorded after this entry's date paid its
       // hours out, the balance no longer holds them: subtracting again drove
       // the bank negative. Completed payouts aren't reopened (balance model).
-      const syncedThrough = prev.state.profile.lastSyncDate ?? getNowInZone(prev.state.profile.timezone || 'America/New_York').isoDate
+      const syncedThrough = payoutsSettledThrough(prev.state.profile) ?? getNowInZone(prev.state.profile.timezone || 'America/New_York').isoDate
       const entryYear = Number(entry.date.slice(0, 4))
       const paidOutSince = bankPayoutDates(
         prev.state.policy,

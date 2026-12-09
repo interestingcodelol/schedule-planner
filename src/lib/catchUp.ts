@@ -19,6 +19,7 @@ import {
   annualDate,
   bankPayoutDates,
   computeAccrualTier,
+  payoutsSettledThrough,
   firstPaydayOnOrAfter,
   getScheduledDeductions,
   newYearAccrualThrough,
@@ -162,6 +163,14 @@ export function catchUpState(state: AppState, now: Date = new Date()): CatchUpRe
     return { state, events: [], applied: false, syncedTo: lastSyncIso }
   }
 
+  // Payouts follow PTO on their date, so one dated today waits until the day
+  // is over: PTO booked later today must still draw before it. They settle
+  // through yesterday, tracked apart from lastSyncDate.
+  const payoutsSettledIso = payoutsSettledThrough(state.profile) ?? lastSyncIso
+  const payoutsSettled = startOfDay(parseISO(payoutsSettledIso))
+  const yesterdayIso = format(addDays(today, -1), 'yyyy-MM-dd')
+  const isPayoutDue = (d: Date) => isAfter(d, payoutsSettled) && isBefore(d, today)
+
   const lastPayday = parseISO(state.profile.lastPaydayDate)
   const hireDate = parseISO(state.profile.hireDate)
   const events: CatchUpEvent[] = []
@@ -271,7 +280,7 @@ export function catchUpState(state: AppState, now: Date = new Date()): CatchUpRe
         state.policy.payPeriodLengthDays,
         anchor,
       )
-      if (isAfter(payoutDate, lastSync) && !isAfter(payoutDate, today)) {
+      if (isPayoutDue(payoutDate)) {
         const payoutDateCopy = payoutDate
         pending.push({
           date: payoutDateCopy,
@@ -315,7 +324,7 @@ export function catchUpState(state: AppState, now: Date = new Date()): CatchUpRe
   // extra year each side catches a payday from an adjacent calendar year.
   // Mirrors projection.ts exactly so projection and stored balances agree.
   for (const payday of bankPayoutDates(state.policy, lastPayday, startYear - 1, endYear + 1)) {
-    if (!isAfter(payday, lastSync) || isAfter(payday, today)) continue
+    if (!isPayoutDue(payday)) continue
     const pCopy = payday
     pending.push({
       date: pCopy,
@@ -469,6 +478,7 @@ export function catchUpState(state: AppState, now: Date = new Date()): CatchUpRe
     currentBankHours: r2(pools.bank),
     lastPaydayDate: format(mostRecentPayday, 'yyyy-MM-dd'),
     lastSyncDate: todayIso,
+    payoutsSettledThrough: payoutsSettledIso > yesterdayIso ? payoutsSettledIso : yesterdayIso,
   }
 
   const newBankHoursLog =
