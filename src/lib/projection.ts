@@ -382,6 +382,10 @@ export function computeAccrualTier(
       return tier
     }
   }
+  // Before the first tier starts (a hire date in the future gives negative
+  // years) the lowest tier applies, not the top one.
+  const lowest = policy.accrualTiers.reduce((a, b) => (b.minYears < a.minYears ? b : a))
+  if (yearsOfService < lowest.minYears) return lowest
   return policy.accrualTiers[policy.accrualTiers.length - 1]
 }
 

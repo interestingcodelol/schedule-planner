@@ -51,6 +51,8 @@ export function VacationPlanner() {
     if (daySpan > 365) return { error: 'Vacation cannot exceed 1 year' }
 
     const workDays = countWorkDays(start, end, state.policy)
+    // Nothing to book: don't offer to add a zero-hour entry.
+    if (workDays === 0) return { error: 'Only weekends or holidays in this range: no time off needed.' }
     const rawHours = whatIfHours ? Number(whatIfHours) : state.policy.hoursPerWorkDay
     if (!Number.isFinite(rawHours) || rawHours < 0.25 || rawHours > state.policy.hoursPerWorkDay)
       return { error: `Hours per day must be between 0.25 and ${state.policy.hoursPerWorkDay}` }
@@ -229,6 +231,10 @@ export function VacationPlanner() {
     }
     if (daySpan > 365) {
       setWhatIfError('Vacation cannot exceed 1 year')
+      return
+    }
+    if (countWorkDays(start, end, state.policy) === 0) {
+      setWhatIfError('Only weekends or holidays in this range: no time off needed.')
       return
     }
     // Locked time off can't be changed, and adding over it would merge into it.

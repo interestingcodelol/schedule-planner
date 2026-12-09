@@ -82,6 +82,15 @@ export function UpcomingVacationRow({ vacation, onJump }: Props) {
       setEditError('End date must be on or after start date')
       return
     }
+    // Same rule as the planner: plans are for today onward; past days are
+    // logged from the calendar. Moving a plan into the past used to be
+    // accepted and was then silently recorded against the balance. A trip
+    // already under way keeps its original start.
+    const todayIso = format(today, 'yyyy-MM-dd')
+    if ((editStart < todayIso && editStart !== vacation.startDate) || editEnd < todayIso) {
+      setEditError('Choose today or a future date. Use the calendar to log past absences.')
+      return
+    }
     // Check for collisions with OTHER existing entries (not this one).
     const conflicts = state.plannedVacations.filter(
       (v) =>
@@ -191,6 +200,10 @@ export function UpcomingVacationRow({ vacation, onJump }: Props) {
       onKeyDown={
         onJump
           ? (e) => {
+              // Only when the row itself has focus: keys pressed on the Delete,
+              // Lock or Save buttons (or typed into the edit fields) bubble up
+              // here, and preventDefault would swallow them.
+              if (e.target !== e.currentTarget) return
               if (e.key === 'Enter' || e.key === ' ') {
                 e.preventDefault()
                 handleRowClick()
