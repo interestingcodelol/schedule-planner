@@ -145,17 +145,19 @@ function tryParseDate(text: string, today: Date): Date | null {
   if (slashShort) {
     const m = parseInt(slashShort[1]) - 1
     const d = parseInt(slashShort[2])
-    if (m >= 0 && m <= 11 && d >= 1 && d <= 31) {
+    if (m >= 0 && m <= 11 && isRealDay(thisYear, m, d)) {
       const date = new Date(thisYear, m, d)
-      if (isValid(date)) return date < today ? new Date(thisYear + 1, m, d) : date
+      return date < today ? new Date(thisYear + 1, m, d) : date
     }
   }
 
   // "4/10/2026"
   const slashFull = cleaned.match(/^(\d{1,2})[/-](\d{1,2})[/-](\d{4})$/)
   if (slashFull) {
-    const d = new Date(parseInt(slashFull[3]), parseInt(slashFull[1]) - 1, parseInt(slashFull[2]))
-    if (isValid(d)) return d
+    const y = parseInt(slashFull[3])
+    const m = parseInt(slashFull[1]) - 1
+    const day = parseInt(slashFull[2])
+    if (m >= 0 && m <= 11 && isRealDay(y, m, day)) return new Date(y, m, day)
   }
 
   // "July 14" / "Jul 14"
@@ -163,8 +165,11 @@ function tryParseDate(text: string, today: Date): Date | null {
   if (monthDay) {
     const m = MONTH_MAP[monthDay[1].toLowerCase()]
     if (m !== undefined) {
-      const d = new Date(thisYear, m, parseInt(monthDay[2]))
-      if (isValid(d)) return d < today ? new Date(thisYear + 1, m, parseInt(monthDay[2])) : d
+      const day = parseInt(monthDay[2])
+      if (isRealDay(thisYear, m, day)) {
+        const d = new Date(thisYear, m, day)
+        return d < today ? new Date(thisYear + 1, m, day) : d
+      }
     }
   }
 
@@ -173,16 +178,73 @@ function tryParseDate(text: string, today: Date): Date | null {
   if (dayMonth) {
     const m = MONTH_MAP[dayMonth[2].toLowerCase()]
     if (m !== undefined) {
-      const d = new Date(thisYear, m, parseInt(dayMonth[1]))
-      if (isValid(d)) return d < today ? new Date(thisYear + 1, m, parseInt(dayMonth[1])) : d
+      const day = parseInt(dayMonth[1])
+      if (isRealDay(thisYear, m, day)) {
+        const d = new Date(thisYear, m, day)
+        return d < today ? new Date(thisYear + 1, m, day) : d
+      }
     }
   }
 
-  // ISO
-  const iso = parseISO(cleaned)
-  if (isValid(iso)) return iso
+  // ISO, full yyyy-mm-dd only: parseISO also reads a bare "23" as the year
+  // 2300, which turned "December 21 to 23" into a 274-year range.
+  if (/^\d{4}-\d{2}-\d{2}$/.test(cleaned)) {
+    const iso = parseISO(cleaned)
+    if (isValid(iso)) return iso
+  }
 
   return null
+}
+
+/** Is day `d` of month `m` (0-based) a real date? new Date() silently rolls
+ *  "Feb 30" into March. Feb 29 counts in any year: a date with no year typed
+ *  rolls to whichever year it falls in. */
+function isRealDay(year: number, m: number, d: number): boolean {
+  if (d < 1) return false
+  const lastDay = m === 1 ? 29 : new Date(year, m + 1, 0).getDate()
+  return d <= lastDay && new Date(year, m, d).getMonth() === m
+}
+
+/** Week `ord` of `month` this year, or next year once that week has fully
+ *  passed. (Rolling as soon as the month had started sent "the second week of
+ *  December", asked on Dec 9, to the following year.) A week already under way
+ *  starts today. */
+function upcomingWeekOfMonth(month: number, ord: number, today: Date): { start: Date; end: Date } {
+  const thisYear = today.getFullYear()
+  let week = getNthWeekOfMonth(month, ord, thisYear)
+  if (isBefore(week.end, today)) week = getNthWeekOfMonth(month, ord, thisYear + 1)
+  return { start: isBefore(week.start, today) ? today : week.start, end: week.end }
+}
+
+/** The date at the END of a phrase ("book 4/15", "take off december 21") or at
+ *  its START ("jan 2 off"), trying two words then one. */
+function dateAtEnd(text: string, today: Date): Date | null {
+  const words = text.replace(/[,?!.]/g, '').trim().split(/\s+/)
+  for (const n of [2, 1]) {
+    if (words.length < n) continue
+    const d = tryParseDate(words.slice(-n).join(' '), today)
+    if (d) return d
+  }
+  return null
+}
+function dateAtStart(text: string, today: Date): Date | null {
+  const words = text.replace(/[,?!.]/g, '').trim().split(/\s+/)
+  for (const n of [2, 1]) {
+    if (words.length < n) continue
+    const d = tryParseDate(words.slice(0, n).join(' '), today)
+    if (d) return d
+  }
+  return null
+}
+
+/** Does the text name a specific date anywhere ("Friday Jan 8", "on 4/15")? */
+function hasExplicitDate(text: string, today: Date): boolean {
+  const tokens = text.replace(/[,?!.]/g, '').split(/\s+/)
+  return tokens.some(
+    (t, i) =>
+      (/\d/.test(t) && tryParseDate(t, today) !== null) ||
+      (i + 1 < tokens.length && /\d/.test(tokens[i + 1]) && tryParseDate(`${t} ${tokens[i + 1]}`, today) !== null),
+  )
 }
 
 function extractDateRange(
@@ -195,6 +257,7 @@ function extractDateRange(
   // --- Relative phrases ---
 
   // "tomorrow"
+  if (/\bday\s+after\s+tomorrow\b/.test(lower)) return { start: addDays(today, 2), end: addDays(today, 2) }
   if (/\btomorrow\b/.test(lower)) return { start: addDays(today, 1), end: addDays(today, 1) }
 
   // "today"
@@ -209,6 +272,11 @@ function extractDateRange(
   // "this week"
   if (/\bthis\s+week\b/.test(lower)) {
     const mon = startOfWeek(today, { weekStartsOn: 1 })
+    // On a weekend this week's Mon–Fri is over; mean the coming one.
+    if (isBefore(addDays(mon, 4), today)) {
+      const next = nextMonday(today)
+      return { start: next, end: addDays(next, 4) }
+    }
     return { start: isBefore(mon, today) ? today : mon, end: addDays(mon, 4) }
   }
 
@@ -232,9 +300,7 @@ function extractDateRange(
     const month = MONTH_MAP[nthWeekMonth[2].toLowerCase()]
     if (ord !== undefined && month !== undefined) {
       nthWeekResolved = true
-      const year = new Date(thisYear, month, 1) < today ? thisYear + 1 : thisYear
-      const { start, end } = getNthWeekOfMonth(month, ord, year)
-      return { start, end }
+      return upcomingWeekOfMonth(month, ord, today)
     }
   }
 
@@ -245,9 +311,7 @@ function extractDateRange(
   if (weekInMonth && !nthWeekResolved) {
     const month = MONTH_MAP[weekInMonth[1].toLowerCase()]
     if (month !== undefined) {
-      const year = new Date(thisYear, month, 1) < today ? thisYear + 1 : thisYear
-      const { start, end } = getNthWeekOfMonth(month, 1, year)
-      return { start, end }
+      return upcomingWeekOfMonth(month, 1, today)
     }
   }
 
@@ -259,9 +323,7 @@ function extractDateRange(
     const month = MONTH_MAP[inMonthDuringWeek[1].toLowerCase()]
     const ord = ORDINAL_MAP[inMonthDuringWeek[2].toLowerCase()]
     if (month !== undefined && ord !== undefined) {
-      const year = new Date(thisYear, month, 1) < today ? thisYear + 1 : thisYear
-      const { start, end } = getNthWeekOfMonth(month, ord, year)
-      return { start, end }
+      return upcomingWeekOfMonth(month, ord, today)
     }
   }
 
@@ -270,9 +332,7 @@ function extractDateRange(
   if (offInMonth) {
     const month = MONTH_MAP[offInMonth[1].toLowerCase()]
     if (month !== undefined) {
-      const year = new Date(thisYear, month, 1) < today ? thisYear + 1 : thisYear
-      const { start, end } = getNthWeekOfMonth(month, 1, year)
-      return { start, end }
+      return upcomingWeekOfMonth(month, 1, today)
     }
   }
 
@@ -312,7 +372,8 @@ function extractDateRange(
   // "next [day name]" / "this [day name]"
   for (const [name, dow] of Object.entries(DAY_MAP)) {
     const re = new RegExp(`\\b(?:next|this|coming)?\\s*${name}\\b`)
-    if (re.test(lower) && lower.length < 40) {
+    // "Friday Jan 8": the explicit date wins over "the coming Friday".
+    if (re.test(lower) && lower.length < 40 && !hasExplicitDate(lower, today)) {
       let d = addDays(today, 1)
       for (let i = 0; i < 7; i++) {
         if (getDay(d) === dow) return { start: d, end: d }
@@ -356,7 +417,7 @@ function extractDateRange(
 
   // "July 4th to July 6th", "Jul 4 through Jul 10"
   const monthDayToMonthDay = lower.match(
-    /(\w+)\s+(\d{1,2})(?:st|nd|rd|th)?\s+(?:to|through|thru|-|–)\s+(\w+)\s+(\d{1,2})(?:st|nd|rd|th)?/i,
+    /(\w+)\s+(\d{1,2})(?:st|nd|rd|th)?(?:\s+(?:to|through|thru)\s+|\s*[-–]\s*)(\w+)\s+(\d{1,2})(?:st|nd|rd|th)?/i,
   )
   if (monthDayToMonthDay) {
     const m1 = MONTH_MAP[monthDayToMonthDay[1].toLowerCase()]
@@ -407,19 +468,42 @@ function extractDateRange(
   }
 
   // --- Generic range with separator (fallback) ---
+  // The start is the date at the end of the words before "to" ("book 4/15",
+  // "take off december 21"); the end is the date at the start of the words
+  // after it, or a bare day number in the start's month ("dec 28 to 3" rolls
+  // into January).
   const separators = [/\s+to\s+/i, /\s+through\s+/i, /\s+thru\s+/i]
   for (const sep of separators) {
     const parts = lower.split(sep)
     if (parts.length === 2) {
-      const startDate = tryParseDate(parts[0].trim(), today)
+      const startDate = dateAtEnd(parts[0], today)
       if (startDate) {
-        let endDate = tryParseDate(parts[1].trim(), today)
+        let endDate = dateAtStart(parts[1], today)
         if (!endDate) {
-          const numMatch = parts[1].trim().match(/^(\d{1,2})(?:st|nd|rd|th)?$/)
-          if (numMatch)
-            endDate = new Date(startDate.getFullYear(), startDate.getMonth(), parseInt(numMatch[1]))
+          const numMatch = parts[1].trim().match(/^(\d{1,2})(?:st|nd|rd|th)?\b/)
+          if (numMatch) {
+            const day = parseInt(numMatch[1])
+            const y = startDate.getFullYear()
+            const m = startDate.getMonth()
+            if (isRealDay(y, m, day)) endDate = new Date(y, m, day)
+            const nextMonth = new Date(y, m + 1, 1)
+            if (
+              endDate &&
+              endDate < startDate &&
+              isRealDay(nextMonth.getFullYear(), nextMonth.getMonth(), day)
+            ) {
+              endDate = new Date(nextMonth.getFullYear(), nextMonth.getMonth(), day)
+            }
+          }
         }
-        if (endDate && isValid(endDate)) return { start: startDate, end: endDate }
+        if (endDate && isValid(endDate)) {
+          // Each side rolls to next year on its own; an end that lands before
+          // the start belongs to the following year.
+          while (endDate < startDate) {
+            endDate = new Date(endDate.getFullYear() + 1, endDate.getMonth(), endDate.getDate())
+          }
+          return { start: startDate, end: endDate }
+        }
       }
     }
   }
