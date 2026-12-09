@@ -18,8 +18,8 @@ import { getNowInZone } from './lib/timeUtils'
 import { migrateState } from './lib/migrate'
 import { applyDebit, applyRefund, applyBreakdownRefund } from './lib/balances'
 import { unbookPlannedEntry, unbookPlannedDates, preparePlannedEdit } from './lib/plannedLedger'
-import { countWorkDays } from './lib/projection'
-import { parseISO } from 'date-fns'
+import { bankPayoutDates, countWorkDays } from './lib/projection'
+import { format, parseISO } from 'date-fns'
 import { showMoveNoticeOnce } from './migration/moveNotice'
 
 const CATCH_UP_HISTORY_LIMIT = 50
@@ -616,13 +616,27 @@ export default function App() {
       // Future-dated entries that never reached their date weren't applied,
       // so removing them shouldn't affect the running total.
       const wasApplied = entry.appliedToBalance !== false
+      // If a bank payout already recorded after this entry's date paid its
+      // hours out, the balance no longer holds them: subtracting again drove
+      // the bank negative. Completed payouts aren't reopened (balance model).
+      const syncedThrough = prev.state.profile.lastSyncDate ?? getNowInZone(prev.state.profile.timezone || 'America/New_York').isoDate
+      const entryYear = Number(entry.date.slice(0, 4))
+      const paidOutSince = bankPayoutDates(
+        prev.state.policy,
+        parseISO(prev.state.profile.lastPaydayDate),
+        entryYear - 1,
+        Number(syncedThrough.slice(0, 4)) + 1,
+      ).some((d) => {
+        const iso = format(d, 'yyyy-MM-dd')
+        return iso > entry.date && iso <= syncedThrough
+      })
       return {
         ...prev,
         state: {
           ...prev.state,
           profile: {
             ...prev.state.profile,
-            currentBankHours: wasApplied
+            currentBankHours: wasApplied && !paidOutSince
               ? prev.state.profile.currentBankHours - entry.hours
               : prev.state.profile.currentBankHours,
           },

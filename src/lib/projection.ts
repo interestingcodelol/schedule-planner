@@ -979,7 +979,13 @@ export function projectBalance(
         sickBalance = carryoverCap
       }
       const grant = pe.process()
-      const newBalance = Math.min(sickBalance + grant, state.policy.sickLeaveMaxBalance)
+      // The grant tops up to the maximum but never lowers the balance (a
+      // carry-over cap above the maximum used to cut it here while catch-up
+      // kept it, so stored and projected sick hours disagreed).
+      const newBalance = Math.max(
+        sickBalance,
+        Math.min(sickBalance + grant, state.policy.sickLeaveMaxBalance),
+      )
       const actualGrant = newBalance - sickBalance
       if (actualGrant > 0 || forfeited > 0) {
         sickBalance = newBalance

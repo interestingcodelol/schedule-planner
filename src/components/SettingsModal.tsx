@@ -146,8 +146,9 @@ export function SettingsModal({ onClose }: Props) {
 
   const handleIcalExport = () => {
     try {
+      // Not a backup: a calendar file can't be restored, so it must not reset
+      // the backup reminder or the "Last backup" date.
       const filename = downloadIcal(state, icalOptions)
-      updateProfile({ lastExportDate: format(new Date(), 'yyyy-MM-dd') })
       showToast({ message: `Calendar snapshot exported (${filename})`, duration: 5000 })
     } catch (error) {
       showToast({
