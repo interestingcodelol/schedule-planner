@@ -650,12 +650,17 @@ function lockedReply(locked: PlannedVacation): ChatResponse {
 
 /** "1/2 day" is a half day and "9-5" is working hours, not dates. Rewrite
  *  them once so routing and date extraction read the same text. A range
- *  after a month name ("dec 21-23") is a date range and stays. */
+ *  next to a month name ("dec 21-23", "21-23 dec") is a date range and stays. */
 function normalizeChatText(text: string): string {
   const tokens = text.replace(/\b1\/2[\s-]?(days?)\b/g, 'half $1').split(/\s+/)
   const hourRange = /^\d{1,2}(?::\d{2})?(?:am|pm)?-\d{1,2}(?::\d{2})?(?:am|pm)?$/
   return tokens
-    .filter((t, i) => !(hourRange.test(t) && !(i > 0 && MONTH_MAP[tokens[i - 1]] !== undefined)))
+    .filter((t, i) => {
+      if (!hourRange.test(t)) return true
+      // "dec 21-23" and "21-23 dec" are date ranges.
+      const month = (w: string | undefined) => w !== undefined && MONTH_MAP[w.replace(/[.,]$/, '')] !== undefined
+      return month(tokens[i - 1]) || month(tokens[i + 1])
+    })
     .join(' ')
 }
 

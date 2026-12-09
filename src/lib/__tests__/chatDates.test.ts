@@ -173,6 +173,7 @@ describe('chat answers dated questions about those dates', () => {
     expect(half.text).toMatch(/\*\*4 hrs\*\* needed/)
     expect(ask('can I take 1/2 day friday?').action).toMatchObject({ startDate: '2026-12-11', hoursPerDay: 4 })
     expect(range('9-5 on 12/18')).toBe('2026-12-18..2026-12-18')
+    expect(range('dec 21-23')).toBe('2026-12-21..2026-12-23')
     expect(ask('take 3 hours off friday').action).toMatchObject({ hoursPerDay: 3 })
     expect(ask('book dec 21 for 23 hours').action?.hoursPerDay).toBeUndefined()
   })
