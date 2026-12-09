@@ -119,16 +119,18 @@ describe('Settings inputs', () => {
     return updateProfile
   }
 
-  it('ignores a cleared date and a negative balance, accepts a cleared balance as 0', () => {
+  it('ignores a cleared date and a negative balance; a balance can be cleared and retyped', () => {
     const up = renderSettings()
     const dates = document.querySelectorAll('input[type="date"]')
     fireEvent.change(dates[0], { target: { value: '' } })
     fireEvent.change(dates[1], { target: { value: '' } })
-    const nums = document.querySelectorAll('input[type="number"]')
+    const nums = document.querySelectorAll<HTMLInputElement>('input[type="number"]')
     fireEvent.change(nums[0], { target: { value: '-5' } })
-    expect(up).not.toHaveBeenCalled()
     fireEvent.change(nums[0], { target: { value: '' } })
-    expect(up).toHaveBeenLastCalledWith({ currentVacationHours: 0 })
+    expect(up).not.toHaveBeenCalled()
+    expect(nums[0].value).toBe('')
+    fireEvent.change(nums[0], { target: { value: '12' } })
+    expect(up).toHaveBeenLastCalledWith({ currentVacationHours: 12 })
     fireEvent.change(dates[1], { target: { value: '2026-10-09' } })
     expect(up).toHaveBeenLastCalledWith({ lastPaydayDate: '2026-10-09' })
   })

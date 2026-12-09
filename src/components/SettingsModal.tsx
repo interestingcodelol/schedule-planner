@@ -14,6 +14,7 @@ import {
 } from 'lucide-react'
 import { useAppState } from '../context'
 import { PolicyEditor } from './PolicyEditor'
+import { NumberInput } from './NumberInput'
 import {
   exportState,
   parseImportedBackup,
@@ -29,13 +30,6 @@ import { downloadIcal, DEFAULT_ICAL_OPTIONS, type IcalExportOptions } from '../l
 import { showToast } from '../lib/toastBus'
 
 const isIsoDate = (v: string): boolean => /^\d{4}-\d{2}-\d{2}$/.test(v) && isValid(parseISO(v))
-/** A balance typed into Settings: a finite number of hours, not below zero
- *  (the same rule as the setup wizard). A cleared field is 0, so the number
- *  can be deleted and retyped. null means "ignore this keystroke". */
-const hoursInput = (v: string): number | null => {
-  const n = Number(v)
-  return Number.isFinite(n) && n >= 0 ? n : null
-}
 
 type Props = {
   onClose: () => void
@@ -308,14 +302,13 @@ export function SettingsModal({ onClose }: Props) {
                   <label className="block text-sm text-gray-500 dark:text-gray-400 mb-1.5 font-medium">
                     Vacation hrs
                   </label>
-                  <input
-                    type="number"
+                  <NumberInput
                     step="0.01"
                     min="0"
                     value={state.profile.currentVacationHours}
-                    onChange={(e) => {
-                      const hours = hoursInput(e.target.value)
-                      if (hours !== null) updateProfile({ currentVacationHours: hours })
+                    onValue={(hours) => {
+                      // Not below zero, the same rule as the setup wizard.
+                      if (hours >= 0) updateProfile({ currentVacationHours: hours })
                     }}
                     className={inputClass}
                   />
@@ -324,14 +317,13 @@ export function SettingsModal({ onClose }: Props) {
                   <label className="block text-sm text-gray-500 dark:text-gray-400 mb-1.5 font-medium">
                     Sick hrs
                   </label>
-                  <input
-                    type="number"
+                  <NumberInput
                     step="0.01"
                     min="0"
                     value={state.profile.currentSickHours}
-                    onChange={(e) => {
-                      const hours = hoursInput(e.target.value)
-                      if (hours !== null) updateProfile({ currentSickHours: hours })
+                    onValue={(hours) => {
+                      // Not below zero, the same rule as the setup wizard.
+                      if (hours >= 0) updateProfile({ currentSickHours: hours })
                     }}
                     className={inputClass}
                   />
@@ -340,14 +332,13 @@ export function SettingsModal({ onClose }: Props) {
                   <label className="block text-sm text-gray-500 dark:text-gray-400 mb-1.5 font-medium">
                     Bank hrs
                   </label>
-                  <input
-                    type="number"
+                  <NumberInput
                     step="0.01"
                     min="0"
                     value={state.profile.currentBankHours}
-                    onChange={(e) => {
-                      const hours = hoursInput(e.target.value)
-                      if (hours !== null) updateProfile({ currentBankHours: hours })
+                    onValue={(hours) => {
+                      // Not below zero, the same rule as the setup wizard.
+                      if (hours >= 0) updateProfile({ currentBankHours: hours })
                     }}
                     className={inputClass}
                   />

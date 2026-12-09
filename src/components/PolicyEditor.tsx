@@ -2,6 +2,7 @@ import { useState } from 'react'
 import { Plus, Trash2, ChevronDown, ChevronRight } from 'lucide-react'
 import type { AccrualTier, PolicyConfig } from '../lib/types'
 import { formatHolidayRule } from '../lib/holidays'
+import { NumberInput } from './NumberInput'
 
 const DAYS_IN_MONTH = [31, 29, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31]
 function clampDayForMonth(day: number, month: number): number {
@@ -107,26 +108,24 @@ export function PolicyEditor({ policy, onChange }: Props) {
                   aria-label={`Tier ${i + 1} label`}
                 />
                 <div className="flex items-center gap-1 text-xs">
-                  <input
-                    type="number"
+                  <NumberInput
                     min="0"
                     step="1"
                     value={tier.minYears}
-                    onChange={(e) =>
-                      updateTier(i, { minYears: Number(e.target.value) })
+                    onValue={(n) =>
+                      updateTier(i, { minYears: clampNonNegativeInt(n, tier.minYears) })
                     }
                     className="w-12 px-1 py-1 bg-white dark:bg-gray-800 border border-gray-200 dark:border-gray-700 rounded text-center focus:outline-none focus:ring-1 focus:ring-blue-500"
                     aria-label={`Tier ${i + 1} min years`}
                   />
                   <span className="text-gray-400">-</span>
                   {tier.maxYears !== null ? (
-                    <input
-                      type="number"
+                    <NumberInput
                       min={tier.minYears + 1}
                       step="1"
                       value={tier.maxYears}
-                      onChange={(e) =>
-                        updateTier(i, { maxYears: Number(e.target.value) })
+                      onValue={(n) =>
+                        updateTier(i, { maxYears: clampNonNegativeInt(n, tier.maxYears ?? tier.minYears + 1) })
                       }
                       className="w-12 px-1 py-1 bg-white dark:bg-gray-800 border border-gray-200 dark:border-gray-700 rounded text-center focus:outline-none focus:ring-1 focus:ring-blue-500"
                       aria-label={`Tier ${i + 1} max years`}
@@ -137,15 +136,14 @@ export function PolicyEditor({ policy, onChange }: Props) {
                   <span className="text-gray-400 text-xs">yrs</span>
                 </div>
                 <div className="flex items-center gap-1 text-xs">
-                  <input
-                    type="number"
+                  <NumberInput
                     step="0.01"
                     min="0.01"
                     value={tier.hoursPerPayPeriod}
-                    onChange={(e) =>
+                    onValue={(n) =>
                       updateTier(i, {
                         hoursPerPayPeriod: clampPositive(
-                          Number(e.target.value),
+                          n,
                           tier.hoursPerPayPeriod || 0.01,
                         ),
                       })
@@ -188,13 +186,12 @@ export function PolicyEditor({ policy, onChange }: Props) {
             <label className="block text-xs text-gray-500 dark:text-gray-400 mb-1">
               Pay period length (days)
             </label>
-            <input
-              type="number"
+            <NumberInput
               min="1"
               max="31"
               value={policy.payPeriodLengthDays}
-              onChange={(e) => {
-                const raw = Number(e.target.value)
+              onValue={(n) => {
+                const raw = n
                 onChange({
                   ...policy,
                   payPeriodLengthDays: clampNonNegativeInt(
@@ -210,19 +207,18 @@ export function PolicyEditor({ policy, onChange }: Props) {
             <label className="block text-xs text-gray-500 dark:text-gray-400 mb-1">
               Hours per work day
             </label>
-            <input
-              type="number"
+            <NumberInput
               min="0.5"
               max="24"
               step="0.5"
               value={policy.hoursPerWorkDay}
-              onChange={(e) =>
+              onValue={(n) =>
                 onChange({
                   ...policy,
                   // The loader rejects more than 24, so never save it.
                   hoursPerWorkDay: Math.min(
                     24,
-                    clampPositive(Number(e.target.value), policy.hoursPerWorkDay),
+                    clampPositive(n, policy.hoursPerWorkDay),
                   ),
                 })
               }
@@ -293,16 +289,15 @@ export function PolicyEditor({ policy, onChange }: Props) {
               <label className="block text-xs text-gray-500 dark:text-gray-400 mb-1">
                 Fixed cap (hours)
               </label>
-              <input
-                type="number"
+              <NumberInput
                 min="0"
                 step="1"
                 value={policy.carryoverFixedCap ?? 0}
-                onChange={(e) =>
+                onValue={(n) =>
                   onChange({
                     ...policy,
                     carryoverFixedCap: clampNonNegativeInt(
-                      Number(e.target.value),
+                      n,
                       policy.carryoverFixedCap ?? 0,
                     ),
                   })
@@ -341,18 +336,17 @@ export function PolicyEditor({ policy, onChange }: Props) {
               <label className="block text-xs text-gray-500 dark:text-gray-400 mb-1">
                 Payout day
               </label>
-              <input
-                type="number"
+              <NumberInput
                 min="1"
                 max={DAYS_IN_MONTH[policy.carryoverPayoutDate.month - 1] ?? 31}
                 value={policy.carryoverPayoutDate.day}
-                onChange={(e) =>
+                onValue={(n) =>
                   onChange({
                     ...policy,
                     carryoverPayoutDate: {
                       ...policy.carryoverPayoutDate,
                       day: clampDayForMonth(
-                        Number(e.target.value),
+                        n,
                         policy.carryoverPayoutDate.month,
                       ),
                     },
@@ -375,16 +369,15 @@ export function PolicyEditor({ policy, onChange }: Props) {
             <label className="block text-xs text-gray-500 dark:text-gray-400 mb-1">
               Annual grant (hours)
             </label>
-            <input
-              type="number"
+            <NumberInput
               min="0"
               step="1"
               value={policy.sickLeaveAnnualGrant}
-              onChange={(e) =>
+              onValue={(n) =>
                 onChange({
                   ...policy,
                   sickLeaveAnnualGrant: clampNonNegativeInt(
-                    Number(e.target.value),
+                    n,
                     policy.sickLeaveAnnualGrant,
                   ),
                 })
@@ -396,16 +389,15 @@ export function PolicyEditor({ policy, onChange }: Props) {
             <label className="block text-xs text-gray-500 dark:text-gray-400 mb-1">
               Max balance (hours)
             </label>
-            <input
-              type="number"
+            <NumberInput
               min="0"
               step="1"
               value={policy.sickLeaveMaxBalance}
-              onChange={(e) =>
+              onValue={(n) =>
                 onChange({
                   ...policy,
                   sickLeaveMaxBalance: clampNonNegativeInt(
-                    Number(e.target.value),
+                    n,
                     policy.sickLeaveMaxBalance,
                   ),
                 })
@@ -418,16 +410,15 @@ export function PolicyEditor({ policy, onChange }: Props) {
           <label className="block text-xs text-gray-500 dark:text-gray-400 mb-1">
             Carry-over cap (hours)
           </label>
-          <input
-            type="number"
+          <NumberInput
             min="0"
             step="1"
             value={policy.sickLeaveCarryoverCap ?? 40}
-            onChange={(e) =>
+            onValue={(n) =>
               onChange({
                 ...policy,
                 sickLeaveCarryoverCap: clampNonNegativeInt(
-                  Number(e.target.value),
+                  n,
                   policy.sickLeaveCarryoverCap ?? 40,
                 ),
               })
@@ -489,18 +480,17 @@ export function PolicyEditor({ policy, onChange }: Props) {
                   </option>
                 ))}
               </select>
-              <input
-                type="number"
+              <NumberInput
                 min="1"
                 max={DAYS_IN_MONTH[policy.bankHoursPayoutStart.month - 1] ?? 31}
                 value={policy.bankHoursPayoutStart.day}
-                onChange={(e) =>
+                onValue={(n) =>
                   onChange({
                     ...policy,
                     bankHoursPayoutStart: {
                       ...policy.bankHoursPayoutStart,
                       day: clampDayForMonth(
-                        Number(e.target.value),
+                        n,
                         policy.bankHoursPayoutStart.month,
                       ),
                     },
@@ -535,18 +525,17 @@ export function PolicyEditor({ policy, onChange }: Props) {
                   </option>
                 ))}
               </select>
-              <input
-                type="number"
+              <NumberInput
                 min="1"
                 max={DAYS_IN_MONTH[policy.bankHoursPayoutEnd.month - 1] ?? 31}
                 value={policy.bankHoursPayoutEnd.day}
-                onChange={(e) =>
+                onValue={(n) =>
                   onChange({
                     ...policy,
                     bankHoursPayoutEnd: {
                       ...policy.bankHoursPayoutEnd,
                       day: clampDayForMonth(
-                        Number(e.target.value),
+                        n,
                         policy.bankHoursPayoutEnd.month,
                       ),
                     },
