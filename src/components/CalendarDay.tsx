@@ -151,8 +151,13 @@ export function CalendarDay({ date, currentMonth, onDayClick }: Props) {
   // exceed the cap — in that case the anchor day is still shown, but with
   // "no payout this year").
   const carryoverPayout = useMemo(() => {
-    const payoutDate = getCarryoverPayoutDate(state, date.getFullYear())
-    if (!payoutDate || !isSameDay(payoutDate, date)) return null
+    // The previous year's anchor too: a late-December anchor's payday can
+    // fall in January.
+    const isPayoutDay = [date.getFullYear() - 1, date.getFullYear()].some((y) => {
+      const payoutDate = getCarryoverPayoutDate(state, y)
+      return payoutDate !== null && isSameDay(payoutDate, date)
+    })
+    if (!isPayoutDay) return null
     const isoDate = format(date, 'yyyy-MM-dd')
     const evt = projection?.events.find(
       (e) => e.type === 'carryover_adjustment' && e.date === isoDate,

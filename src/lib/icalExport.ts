@@ -265,7 +265,8 @@ function buildEvents(state: AppState, opts: IcalExportOptions): RawEvent[] {
     const lastPayday = parseISO(state.profile.lastPaydayDate)
     const startYear = today.getFullYear()
     const endYear = horizon.getFullYear()
-    for (let y = startYear; y <= endYear; y++) {
+    // A year early: a late-December anchor's payday can fall in January.
+    for (let y = startYear - 1; y <= endYear; y++) {
       const anchor = annualDate(
         y,
         state.policy.carryoverPayoutDate.month,

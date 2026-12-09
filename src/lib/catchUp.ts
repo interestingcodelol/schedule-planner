@@ -259,7 +259,8 @@ export function catchUpState(state: AppState, now: Date = new Date()): CatchUpRe
 
   // --- Carryover-cap payouts ---------------------------------------------
   if (state.policy.carryoverCapStrategy !== 'unlimited') {
-    for (let y = startYear; y <= endYear; y++) {
+    // A year early: a late-December anchor's payday can fall in January.
+    for (let y = startYear - 1; y <= endYear; y++) {
       const anchor = annualDate(
         y,
         state.policy.carryoverPayoutDate.month,

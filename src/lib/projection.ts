@@ -652,6 +652,7 @@ export function getCarryoverOutlook(state: AppState): CarryoverOutlook {
   // year (may already be past) and next year, then take the earliest future one.
   const payoutDate =
     [
+      getCarryoverPayoutDate(state, today.getFullYear() - 1),
       getCarryoverPayoutDate(state, today.getFullYear()),
       getCarryoverPayoutDate(state, today.getFullYear() + 1),
     ]
@@ -899,7 +900,9 @@ export function projectBalance(
     })
   }
 
-  for (let y = startYear; y <= endYear; y++) {
+  // Start a year early: a late-December anchor's first payday can fall in
+  // January of the next year (bank payouts do the same).
+  for (let y = startYear - 1; y <= endYear; y++) {
     // The policy date is an anchor ("Feb 1" by default); the actual event
     // fires on the first payday on or after that date so it lands on a real
     // pay cycle rather than a random calendar day.
