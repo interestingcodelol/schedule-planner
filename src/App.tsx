@@ -6,6 +6,7 @@ import {
   clearState,
   subscribeToCrossTabUpdates,
   describeRestoredBackup,
+  validateImportedState,
 } from './lib/storage'
 import { SetupWizard } from './components/SetupWizard'
 import { Dashboard } from './components/Dashboard'
@@ -17,8 +18,9 @@ import { getNowInZone } from './lib/timeUtils'
 import { migrateState } from './lib/migrate'
 import { applyDebit, applyRefund, applyBreakdownRefund } from './lib/balances'
 import { unbookPlannedEntry, unbookPlannedDates, preparePlannedEdit } from './lib/plannedLedger'
-import { countWorkDays } from './lib/projection'
-import { parseISO } from 'date-fns'
+import { planAddition } from './lib/plannedMerge'
+import { bankPayoutDates, countWorkDays, payoutsSettledThrough } from './lib/projection'
+import { addDays, format, parseISO } from 'date-fns'
 import { showMoveNoticeOnce } from './migration/moveNotice'
 
 const CATCH_UP_HISTORY_LIMIT = 50
@@ -64,6 +66,23 @@ function reconcile(state: AppState): AppState {
   return appendCatchUpHistory(state, result)
 }
 
+/** Has a bank payout already settled into the stored balance paid out hours
+ *  banked on `entryDate`? A payout zeroes everything banked through its own
+ *  date, so an entry on the payout day counts as paid out. */
+function bankEntryPaidOut(state: AppState, entryDate: string): boolean {
+  const settled =
+    payoutsSettledThrough(state.profile) ?? getNowInZone(state.profile.timezone || 'America/New_York').isoDate
+  return bankPayoutDates(
+    state.policy,
+    parseISO(state.profile.lastPaydayDate),
+    Number(entryDate.slice(0, 4)) - 1,
+    Number(settled.slice(0, 4)) + 1,
+  ).some((d) => {
+    const iso = format(d, 'yyyy-MM-dd')
+    return iso >= entryDate && iso <= settled
+  })
+}
+
 /** Field-level identity check: did any of the user-visible balance fields
  *  change? Used to know when to bump lastSyncDate on a manual edit. */
 function balancesChanged(
@@ -77,6 +96,16 @@ function balancesChanged(
     prev.lastPaydayDate !== next.lastPaydayDate ||
     prev.hireDate !== next.hireDate
   )
+}
+
+
+/** Apply a settings edit only if the result is something the loader accepts.
+ *  An edit the loader would reject (a cleared date field, hours per day over
+ *  24) would otherwise be saved and leave the app stuck on the recovery screen
+ *  after a reload. A rejected edit leaves the field showing the old value. */
+function keepIfLoadable<T extends { state: AppState | null }>(prev: T, next: AppState): T {
+  if (prev.state && validateImportedState(prev.state) && !validateImportedState(next)) return prev
+  return { ...prev, state: next }
 }
 
 export default function App() {
@@ -262,8 +291,15 @@ export default function App() {
           const prevSync = prev.state.profile.lastSyncDate
           nextProfile.lastSyncDate =
             prevSync && prevSync > zonedToday ? prevSync : zonedToday
+          // Typed balances are as of now, before a payout dated today runs
+          // (payouts follow the day's PTO), so leave today's payout pending.
+          // Payouts are self-limiting (excess over cap, zero the bank), so a
+          // balance typed after the payout is unaffected.
+          if (payoutsSettledThrough(nextProfile) === zonedToday) {
+            nextProfile.payoutsSettledThrough = format(addDays(parseISO(zonedToday), -1), 'yyyy-MM-dd')
+          }
         }
-        return { ...prev, state: { ...prev.state, profile: nextProfile } }
+        return keepIfLoadable(prev, { ...prev.state, profile: nextProfile })
       })
     },
     [],
@@ -273,7 +309,10 @@ export default function App() {
     (updates: Partial<AppState['policy']>) => {
       setAppData((prev) => {
         if (!prev.state) return prev
-        return { ...prev, state: { ...prev.state, policy: { ...prev.state.policy, ...updates } } }
+        return keepIfLoadable(prev, {
+          ...prev.state,
+          policy: { ...prev.state.policy, ...updates },
+        })
       })
     },
     [],
@@ -282,97 +321,31 @@ export default function App() {
   const addVacation = useCallback((vacation: PlannedVacation) => {
     setAppData((prev) => {
       if (!prev.state) return prev
-      const newVacations = [...prev.state.plannedVacations]
-      // Only auto-merge PLANNED entries with other overlapping PLANNED entries.
-      // Never merge a logged_past entry (it already mutated balances) and never
-      // merge across kind — doing so corrupts balances. logged_past incoming
-      // entries don't come through addVacation, but guard anyway.
-      const incomingKind = vacation.kind ?? 'planned'
-      const overlapping =
-        incomingKind === 'planned'
-          ? newVacations.filter(
-              (v) =>
-                (v.kind ?? 'planned') === 'planned' &&
-                v.startDate <= vacation.endDate &&
-                v.endDate >= vacation.startDate,
-            )
-          : []
-
-      if (overlapping.length > 0) {
-        const allDates = [
-          vacation.startDate,
-          vacation.endDate,
-          ...overlapping.flatMap((v) => [v.startDate, v.endDate]),
-        ].sort()
-        const mergedStart = allDates[0]
-        const mergedEnd = allDates[allDates.length - 1]
-
-        // Preserve data across the merge instead of discarding the overlapped
-        // entries' fields. Notes are concatenated (distinct, joined with " · "),
-        // hoursPerDay takes the MIN (most conservative), and most other fields
-        // prefer the incoming entry but fall back to any overlapped value.
-        const merged = [...overlapping, vacation]
-        const notes = Array.from(
-          new Set(
-            merged
-              .map((v) => v.note?.trim())
-              .filter((n): n is string => !!n),
-          ),
-        )
-        const mergedNote = notes.length > 0 ? notes.join(' · ') : undefined
-
-        const hoursPerDayValues = merged
-          .map((v) => v.hoursPerDay)
-          .filter((h): h is number => typeof h === 'number')
-        const mergedHoursPerDay =
-          hoursPerDayValues.length > 0 ? Math.min(...hoursPerDayValues) : undefined
-
-        // Keep a consistent hourSource: prefer the incoming entry's. If the
-        // overlapped entries used a different source, note it rather than
-        // silently dropping it.
-        const distinctSources = Array.from(new Set(merged.map((v) => v.hourSource)))
-        const sourceNote =
-          distinctSources.length > 1
-            ? `sources merged: ${distinctSources.join(', ')}`
-            : undefined
-        const finalNote =
-          sourceNote && mergedNote
-            ? `${mergedNote} · ${sourceNote}`
-            : sourceNote ?? mergedNote
-
-        // Undo elapsed, recorded days before replacing overlapping plans.
-        // The merged plan's current deduction is then derived exactly once.
-        const unbooked = overlapping.reduce((current, entry) => unbookPlannedEntry(current, entry.id), prev.state)
-        const firstOverlap = overlapping[0]
-        const mergedEntry: PlannedVacation = {
-          ...firstOverlap,
-          ...vacation,
-          startDate: mergedStart,
-          endDate: mergedEnd,
-          kind: 'planned',
-          appliedDeductions: undefined,
-          debitedFrom: undefined,
-          note: finalNote,
-          hoursPerDay: mergedHoursPerDay,
-          // Prefer incoming display/time fields, but keep an overlapped value
-          // when the incoming entry doesn't supply one.
-          timeOffStart: vacation.timeOffStart ?? firstOverlap.timeOffStart,
-          timeOffEnd: vacation.timeOffEnd ?? firstOverlap.timeOffEnd,
-          customEmoji: vacation.customEmoji ?? firstOverlap.customEmoji,
-        }
-
-        const filtered = newVacations.filter((v) => !overlapping.includes(v))
-        filtered.push(mergedEntry)
+      // Overlapping planned entries merge (lib/plannedMerge has the rules).
+      const plan = planAddition(prev.state, vacation)
+      if (plan.kind === 'locked') {
+        const { locked } = plan
+        setTimeout(() => {
+          showToast({
+            message: `Not added: it overlaps your locked time off ${locked.startDate} to ${locked.endDate}. Unlock that entry first to change it.`,
+            duration: 8000,
+          })
+        }, 0)
+        return prev
+      }
+      if (plan.kind === 'merge') {
+        const { startDate, endDate } = plan.merged
+        const n = plan.overlapping.length
         setTimeout(() => {
           showToast({
             message:
-              overlapping.length === 1
-                ? `Merged with overlapping entry → ${mergedStart} to ${mergedEnd}`
-                : `Merged with ${overlapping.length} overlapping entries → ${mergedStart} to ${mergedEnd}`,
+              n === 1
+                ? `Merged with overlapping entry → ${startDate} to ${endDate}`
+                : `Merged with ${n} overlapping entries → ${startDate} to ${endDate}`,
             duration: 6000,
           })
         }, 0)
-        return { ...prev, state: { ...unbooked, plannedVacations: filtered } }
+        return { ...prev, state: plan.state }
       }
 
       // Undo of an active trip must restore its exact dated draws, including
@@ -388,7 +361,7 @@ export default function App() {
           currentVacationHours:r2(prev.state.profile.currentVacationHours-restoredDraw.vacation),
           currentSickHours:r2(prev.state.profile.currentSickHours-restoredDraw.sick),
           currentBankHours:r2(prev.state.profile.currentBankHours-restoredDraw.bank)},
-        plannedVacations: [...newVacations, vacation] } }
+        plannedVacations: [...prev.state.plannedVacations, vacation] } }
     })
   }, [])
 
@@ -558,6 +531,9 @@ export default function App() {
       const tz = prev.state.profile.timezone || 'America/New_York'
       const todayIso = getNowInZone(tz).isoDate
       const isFuture = entry.date > todayIso
+      // Re-adding an entry a settled payout already covered (Undo after a
+      // delete) must not credit hours the payout zeroed.
+      const credit = !isFuture && !bankEntryPaidOut(prev.state, entry.date)
       const stamped: BankHoursEntry = { ...entry, appliedToBalance: !isFuture }
       return {
         ...prev,
@@ -565,9 +541,9 @@ export default function App() {
           ...prev.state,
           profile: {
             ...prev.state.profile,
-            currentBankHours: isFuture
-              ? prev.state.profile.currentBankHours
-              : prev.state.profile.currentBankHours + entry.hours,
+            currentBankHours: credit
+              ? prev.state.profile.currentBankHours + entry.hours
+              : prev.state.profile.currentBankHours,
           },
           bankHoursLog: [...prev.state.bankHoursLog, stamped],
         },
@@ -584,13 +560,17 @@ export default function App() {
       // Future-dated entries that never reached their date weren't applied,
       // so removing them shouldn't affect the running total.
       const wasApplied = entry.appliedToBalance !== false
+      // If a settled bank payout already paid this entry's hours out, the
+      // balance no longer holds them: subtracting again drove the bank
+      // negative. Completed payouts aren't reopened (balance model).
+      const paidOutSince = bankEntryPaidOut(prev.state, entry.date)
       return {
         ...prev,
         state: {
           ...prev.state,
           profile: {
             ...prev.state.profile,
-            currentBankHours: wasApplied
+            currentBankHours: wasApplied && !paidOutSince
               ? prev.state.profile.currentBankHours - entry.hours
               : prev.state.profile.currentBankHours,
           },

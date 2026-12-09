@@ -115,3 +115,36 @@ describe('ChatAssistant interrupted and repeated flows', () => {
     expect(vi.mocked(processChat).mock.calls[2][0]).toBe('How about today?')
   })
 })
+
+describe('ChatAssistant focus', () => {
+  it('returns focus to the button that opened it when it closes', () => {
+    const opener = document.createElement('button')
+    document.body.appendChild(opener)
+    opener.focus()
+    const { unmount } = render(<ChatAssistant onClose={vi.fn()} />)
+    expect(screen.getByRole('textbox')).toHaveFocus()
+    unmount()
+    expect(opener).toHaveFocus()
+    opener.remove()
+  })
+})
+
+describe('ChatAssistant locked overlap', () => {
+  it('does not mark the reply added when locked time off now covers those dates', () => {
+    const ctx = vi.mocked(useAppState)()
+    vi.mocked(useAppState).mockReturnValue({
+      ...ctx,
+      state: {
+        ...ctx.state,
+        plannedVacations: [{ id: 'l', startDate: '2026-04-23', endDate: '2026-04-23', hourSource: 'any', locked: true }],
+      },
+    })
+    render(<ChatAssistant onClose={vi.fn()} />)
+    send('plan tomorrow')
+    finishResponse()
+    fireEvent.click(screen.getByRole('button', { name: 'Add to calendar' }))
+    expect(addVacation).not.toHaveBeenCalled()
+    expect(screen.getByText(/overlap time off you locked/)).toBeInTheDocument()
+  })
+})
+

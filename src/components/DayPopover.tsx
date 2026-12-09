@@ -97,7 +97,12 @@ export function DayPopover({ date, existing, hoursPerWorkDay, onSave, onRemove, 
   const hoursOff =
     partialOrFull === 'full'
       ? hoursPerWorkDay
-      : Math.max(0, roundToQuarter(hhmmToHours(endTime) - hhmmToHours(startTime)))
+      : // A partial day is never more than a work day (07:00–19:00 used to
+        // charge 12h and show "-4h working").
+        Math.min(
+          hoursPerWorkDay,
+          Math.max(0, roundToQuarter(hhmmToHours(endTime) - hhmmToHours(startTime))),
+        )
 
   // Ask the same chronological engine used by forecasts for this day's
   // actual draw: payday accruals precede PTO; payouts follow it. Editing first

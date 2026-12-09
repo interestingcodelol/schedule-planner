@@ -16,6 +16,7 @@ import {
   isBefore,
   subDays,
 } from 'date-fns'
+import { previewAddition } from './plannedMerge'
 import type { AppState, PlannedVacation } from './types'
 import {
   analyzeTripImpact,
@@ -36,6 +37,10 @@ export type ChatResponse = {
     startDate: string
     endDate: string
     note?: string
+    /** Pool to draw from; unset means Auto. */
+    hourSource?: PlannedVacation['hourSource']
+    /** Partial day ("half day", "4 hours"); unset means a full work day. */
+    hoursPerDay?: number
   }
 }
 
@@ -137,7 +142,6 @@ function getNthWeekOfMonth(month: number, n: number, year: number): { start: Dat
 }
 
 function tryParseDate(text: string, today: Date): Date | null {
-  const thisYear = today.getFullYear()
   const cleaned = text.replace(/(st|nd|rd|th)\b/gi, '').trim()
 
   // "4/10" or "04/10"
@@ -145,17 +149,19 @@ function tryParseDate(text: string, today: Date): Date | null {
   if (slashShort) {
     const m = parseInt(slashShort[1]) - 1
     const d = parseInt(slashShort[2])
-    if (m >= 0 && m <= 11 && d >= 1 && d <= 31) {
-      const date = new Date(thisYear, m, d)
-      if (isValid(date)) return date < today ? new Date(thisYear + 1, m, d) : date
+    if (m >= 0 && m <= 11) {
+      const date = nextOccurrence(m, d, today)
+      if (date) return date
     }
   }
 
   // "4/10/2026"
   const slashFull = cleaned.match(/^(\d{1,2})[/-](\d{1,2})[/-](\d{4})$/)
   if (slashFull) {
-    const d = new Date(parseInt(slashFull[3]), parseInt(slashFull[1]) - 1, parseInt(slashFull[2]))
-    if (isValid(d)) return d
+    const y = parseInt(slashFull[3])
+    const m = parseInt(slashFull[1]) - 1
+    const day = parseInt(slashFull[2])
+    if (m >= 0 && m <= 11 && isRealDay(y, m, day)) return new Date(y, m, day)
   }
 
   // "July 14" / "Jul 14"
@@ -163,8 +169,8 @@ function tryParseDate(text: string, today: Date): Date | null {
   if (monthDay) {
     const m = MONTH_MAP[monthDay[1].toLowerCase()]
     if (m !== undefined) {
-      const d = new Date(thisYear, m, parseInt(monthDay[2]))
-      if (isValid(d)) return d < today ? new Date(thisYear + 1, m, parseInt(monthDay[2])) : d
+      const date = nextOccurrence(m, parseInt(monthDay[2]), today)
+      if (date) return date
     }
   }
 
@@ -173,16 +179,86 @@ function tryParseDate(text: string, today: Date): Date | null {
   if (dayMonth) {
     const m = MONTH_MAP[dayMonth[2].toLowerCase()]
     if (m !== undefined) {
-      const d = new Date(thisYear, m, parseInt(dayMonth[1]))
-      if (isValid(d)) return d < today ? new Date(thisYear + 1, m, parseInt(dayMonth[1])) : d
+      const date = nextOccurrence(m, parseInt(dayMonth[1]), today)
+      if (date) return date
     }
   }
 
-  // ISO
-  const iso = parseISO(cleaned)
-  if (isValid(iso)) return iso
+  // ISO, full yyyy-mm-dd only: parseISO also reads a bare "23" as the year
+  // 2300, which turned "December 21 to 23" into a 274-year range.
+  if (/^\d{4}-\d{2}-\d{2}$/.test(cleaned)) {
+    const iso = parseISO(cleaned)
+    if (isValid(iso)) return iso
+  }
 
   return null
+}
+
+/** Is day `d` of month `m` (0-based) a real date in `year`? new Date()
+ *  silently rolls "Feb 30" into March. */
+function isRealDay(year: number, m: number, d: number): boolean {
+  return d >= 1 && d <= new Date(year, m + 1, 0).getDate()
+}
+
+/** The next month/day on or after today when no year was typed. Feb 29 goes
+ *  to the next leap year that has it, so "feb 29" always answers. */
+function nextOccurrence(m: number, d: number, today: Date): Date | null {
+  for (let year = today.getFullYear(); year <= today.getFullYear() + 8; year++) {
+    if (!isRealDay(year, m, d)) continue
+    const date = new Date(year, m, d)
+    if (date >= today) return date
+  }
+  return null
+}
+
+/** Week `ord` of `month` this year, or next year once that week has fully
+ *  passed. (Rolling as soon as the month had started sent "the second week of
+ *  December", asked on Dec 9, to the following year.) A week already under way
+ *  starts today. */
+function upcomingWeekOfMonth(month: number, ord: number, today: Date): { start: Date; end: Date } {
+  const thisYear = today.getFullYear()
+  let week = getNthWeekOfMonth(month, ord, thisYear)
+  if (isBefore(week.end, today)) week = getNthWeekOfMonth(month, ord, thisYear + 1)
+  return { start: isBefore(week.start, today) ? today : week.start, end: week.end }
+}
+
+/** The date at the END of a phrase ("book 4/15", "take off december 21") or at
+ *  its START ("jan 2 off"), trying two words then one. */
+function dateAtEnd(text: string, today: Date): Date | null {
+  const words = text.replace(/[,?!.]/g, '').trim().split(/\s+/)
+  for (const n of [2, 1]) {
+    if (words.length < n) continue
+    const d = tryParseDate(words.slice(-n).join(' '), today)
+    if (d) return d
+  }
+  return null
+}
+function dateAtStart(text: string, today: Date): Date | null {
+  const words = text.replace(/[,?!.]/g, '').trim().split(/\s+/)
+  for (const n of [2, 1]) {
+    if (words.length < n) continue
+    const d = tryParseDate(words.slice(0, n).join(' '), today)
+    if (d) return d
+  }
+  return null
+}
+
+/** Does the text name a specific date anywhere ("Friday Jan 8", "on 4/15")? */
+function hasExplicitDate(text: string, today: Date): boolean {
+  // A month name followed by a day ("dec 21-23", "December 31") or a numeric
+  // month/day ("4/15") names a date even when it is part of a range.
+  const monthDay = new RegExp(`\\b(?:${Object.keys(MONTH_MAP).join('|')})\\s+\\d{1,2}\\b`)
+  if (monthDay.test(text)) return true
+  // Not dates: fractions of a day ("1/2 day", "half 3/4 days") and
+  // hyphenated hour ranges ("9-5"). A day name in the text then still wins.
+  const notADate = /^\d{1,2}-\d{1,2}$/
+  const tokens = text.replace(/[,?!.]/g, '').split(/\s+/)
+  const isFraction = (i: number) => /^\d\/\d$/.test(tokens[i]) && /^(?:day|days|hr|hrs|hour|hours)$/.test(tokens[i + 1] ?? '')
+  return tokens.some(
+    (t, i) =>
+      (/\d/.test(t) && !notADate.test(t) && !isFraction(i) && tryParseDate(t, today) !== null) ||
+      (i + 1 < tokens.length && /\d/.test(tokens[i + 1]) && tryParseDate(`${t} ${tokens[i + 1]}`, today) !== null),
+  )
 }
 
 function extractDateRange(
@@ -195,6 +271,7 @@ function extractDateRange(
   // --- Relative phrases ---
 
   // "tomorrow"
+  if (/\bday\s+after\s+tomorrow\b/.test(lower)) return { start: addDays(today, 2), end: addDays(today, 2) }
   if (/\btomorrow\b/.test(lower)) return { start: addDays(today, 1), end: addDays(today, 1) }
 
   // "today"
@@ -209,6 +286,11 @@ function extractDateRange(
   // "this week"
   if (/\bthis\s+week\b/.test(lower)) {
     const mon = startOfWeek(today, { weekStartsOn: 1 })
+    // On a weekend this week's Mon–Fri is over; mean the coming one.
+    if (isBefore(addDays(mon, 4), today)) {
+      const next = nextMonday(today)
+      return { start: next, end: addDays(next, 4) }
+    }
     return { start: isBefore(mon, today) ? today : mon, end: addDays(mon, 4) }
   }
 
@@ -232,9 +314,7 @@ function extractDateRange(
     const month = MONTH_MAP[nthWeekMonth[2].toLowerCase()]
     if (ord !== undefined && month !== undefined) {
       nthWeekResolved = true
-      const year = new Date(thisYear, month, 1) < today ? thisYear + 1 : thisYear
-      const { start, end } = getNthWeekOfMonth(month, ord, year)
-      return { start, end }
+      return upcomingWeekOfMonth(month, ord, today)
     }
   }
 
@@ -245,9 +325,7 @@ function extractDateRange(
   if (weekInMonth && !nthWeekResolved) {
     const month = MONTH_MAP[weekInMonth[1].toLowerCase()]
     if (month !== undefined) {
-      const year = new Date(thisYear, month, 1) < today ? thisYear + 1 : thisYear
-      const { start, end } = getNthWeekOfMonth(month, 1, year)
-      return { start, end }
+      return upcomingWeekOfMonth(month, 1, today)
     }
   }
 
@@ -259,9 +337,7 @@ function extractDateRange(
     const month = MONTH_MAP[inMonthDuringWeek[1].toLowerCase()]
     const ord = ORDINAL_MAP[inMonthDuringWeek[2].toLowerCase()]
     if (month !== undefined && ord !== undefined) {
-      const year = new Date(thisYear, month, 1) < today ? thisYear + 1 : thisYear
-      const { start, end } = getNthWeekOfMonth(month, ord, year)
-      return { start, end }
+      return upcomingWeekOfMonth(month, ord, today)
     }
   }
 
@@ -270,9 +346,7 @@ function extractDateRange(
   if (offInMonth) {
     const month = MONTH_MAP[offInMonth[1].toLowerCase()]
     if (month !== undefined) {
-      const year = new Date(thisYear, month, 1) < today ? thisYear + 1 : thisYear
-      const { start, end } = getNthWeekOfMonth(month, 1, year)
-      return { start, end }
+      return upcomingWeekOfMonth(month, 1, today)
     }
   }
 
@@ -312,7 +386,8 @@ function extractDateRange(
   // "next [day name]" / "this [day name]"
   for (const [name, dow] of Object.entries(DAY_MAP)) {
     const re = new RegExp(`\\b(?:next|this|coming)?\\s*${name}\\b`)
-    if (re.test(lower) && lower.length < 40) {
+    // "Friday Jan 8": the explicit date wins over "the coming Friday".
+    if (re.test(lower) && lower.length < 40 && !hasExplicitDate(lower, today)) {
       let d = addDays(today, 1)
       for (let i = 0; i < 7; i++) {
         if (getDay(d) === dow) return { start: d, end: d }
@@ -356,7 +431,7 @@ function extractDateRange(
 
   // "July 4th to July 6th", "Jul 4 through Jul 10"
   const monthDayToMonthDay = lower.match(
-    /(\w+)\s+(\d{1,2})(?:st|nd|rd|th)?\s+(?:to|through|thru|-|–)\s+(\w+)\s+(\d{1,2})(?:st|nd|rd|th)?/i,
+    /(\w+)\s+(\d{1,2})(?:st|nd|rd|th)?(?:\s+(?:to|through|thru)\s+|\s*[-–]\s*)(\w+)\s+(\d{1,2})(?:st|nd|rd|th)?/i,
   )
   if (monthDayToMonthDay) {
     const m1 = MONTH_MAP[monthDayToMonthDay[1].toLowerCase()]
@@ -407,19 +482,42 @@ function extractDateRange(
   }
 
   // --- Generic range with separator (fallback) ---
+  // The start is the date at the end of the words before "to" ("book 4/15",
+  // "take off december 21"); the end is the date at the start of the words
+  // after it, or a bare day number in the start's month ("dec 28 to 3" rolls
+  // into January).
   const separators = [/\s+to\s+/i, /\s+through\s+/i, /\s+thru\s+/i]
   for (const sep of separators) {
     const parts = lower.split(sep)
     if (parts.length === 2) {
-      const startDate = tryParseDate(parts[0].trim(), today)
+      const startDate = dateAtEnd(parts[0], today)
       if (startDate) {
-        let endDate = tryParseDate(parts[1].trim(), today)
+        let endDate = dateAtStart(parts[1], today)
         if (!endDate) {
-          const numMatch = parts[1].trim().match(/^(\d{1,2})(?:st|nd|rd|th)?$/)
-          if (numMatch)
-            endDate = new Date(startDate.getFullYear(), startDate.getMonth(), parseInt(numMatch[1]))
+          const numMatch = parts[1].trim().match(/^(\d{1,2})(?:st|nd|rd|th)?\b/)
+          if (numMatch) {
+            const day = parseInt(numMatch[1])
+            const y = startDate.getFullYear()
+            const m = startDate.getMonth()
+            if (isRealDay(y, m, day)) endDate = new Date(y, m, day)
+            const nextMonth = new Date(y, m + 1, 1)
+            if (
+              endDate &&
+              endDate < startDate &&
+              isRealDay(nextMonth.getFullYear(), nextMonth.getMonth(), day)
+            ) {
+              endDate = new Date(nextMonth.getFullYear(), nextMonth.getMonth(), day)
+            }
+          }
         }
-        if (endDate && isValid(endDate)) return { start: startDate, end: endDate }
+        if (endDate && isValid(endDate)) {
+          // Each side rolls to next year on its own; an end that lands before
+          // the start belongs to the following year.
+          while (endDate < startDate) {
+            endDate = new Date(endDate.getFullYear() + 1, endDate.getMonth(), endDate.getDate())
+          }
+          return { start: startDate, end: endDate }
+        }
       }
     }
   }
@@ -460,19 +558,33 @@ function describeDateRange(start: Date, end: Date): string {
 // back as "0 hrs short".
 const SHORTFALL_EPSILON = 0.01
 
-function analyzeRange(state: AppState, start: Date, end: Date) {
-  const hoursPerDay = state.policy.hoursPerWorkDay
+function analyzeRange(
+  state: AppState,
+  start: Date,
+  end: Date,
+  hourSource: PlannedVacation['hourSource'] = 'any',
+  hoursPerDay?: number,
+) {
   const workDays = countWorkDays(start, end, state.policy)
-  const needed = workDays * hoursPerDay
-
-  const proposedTrip: PlannedVacation = {
+  const requested: PlannedVacation = {
     id: '__chat_preview__',
     startDate: format(start, 'yyyy-MM-dd'),
     endDate: format(end, 'yyyy-MM-dd'),
-    hourSource: 'any',
+    hourSource,
     locked: false,
     kind: 'planned',
+    ...(hoursPerDay !== undefined ? { hoursPerDay } : {}),
   }
+  // Measure what adding would actually save: overlapping planned entries merge
+  // into one, and days they already cover aren't needed again.
+  const preview = previewAddition(state, requested)
+  if (preview.locked) {
+    return { locked: preview.locked, workDays }
+  }
+  const proposedTrip = preview.trip
+  const needed = preview.newHours
+  const mergesWith = preview.overlapping
+  state = preview.base
 
   const latestPlannedEnd = state.plannedVacations.reduce<Date>((latest, v) => {
     const e = parseISO(v.endDate)
@@ -487,23 +599,36 @@ function analyzeRange(state: AppState, start: Date, end: Date) {
   const affordable = tripShort === 0 && downstreamShort === 0
   const conflictsLater = tripShort === 0 && downstreamShort > 0
   const allHolidayOrWeekend = workDays === 0
-  const remaining = Math.max(0, impact.balanceAfterTrip)
-  const earliest = tripShort > 0 ? earliestAffordableTripStart(state, proposedTrip, start) : null
+  // An explicit pool can't borrow from the others, so quote that pool alone.
+  const poolAfter =
+    hourSource === 'sick'
+      ? impact.sickAfterTrip
+      : hourSource === 'vacation'
+        ? impact.vacationAfterTrip
+        : hourSource === 'bank'
+          ? impact.bankAfterTrip
+          : impact.balanceAfterTrip
+  const remaining = Math.max(0, poolAfter)
+  const earliest =
+    tripShort > 0 ? earliestAffordableTripStart(state, proposedTrip, parseISO(proposedTrip.startDate)) : null
 
   // Synthesised projection-shape for chat's existing string templates.
-  // `totalAvailable` here is the hours available FOR the trip (start balance
-  // plus any mid-trip replenishment), matching how the templates use it in
-  // the "you'll have X available, leaving Y after" phrasing.
+  // `totalAvailable` here is the hours available FOR the new hours (what is
+  // left after them, plus them), so "X available, leaving Y" adds up even when
+  // the request merges with time off already planned.
   const projection = {
-    totalAvailable: impact.balanceAfterTrip + needed,
+    // A short pool ends at zero, so take the shortfall back off.
+    totalAvailable: Math.max(0, poolAfter) + needed - tripShort,
     vacationBalance: impact.vacationAfterTrip,
     sickBalance: impact.sickAfterTrip,
     bankBalance: impact.bankAfterTrip,
   }
 
   return {
+    locked: undefined,
     workDays,
     needed,
+    mergesWith,
     projection,
     affordable,
     conflictsLater,
@@ -516,17 +641,58 @@ function analyzeRange(state: AppState, start: Date, end: Date) {
   }
 }
 
+function lockedReply(locked: PlannedVacation): ChatResponse {
+  const label = describeDateRange(parseISO(locked.startDate), parseISO(locked.endDate))
+  return {
+    text: `Those dates overlap your **locked** time off (**${label}**), which can't be changed. Unlock it first if you want to change it.`,
+  }
+}
+
+/** "1/2 day" is a half day and "9-5" is working hours, not dates. Rewrite
+ *  them once so routing and date extraction read the same text. A range
+ *  next to a month name ("dec 21-23", "21-23 dec") is a date range and stays. */
+function normalizeChatText(text: string): string {
+  const tokens = text.replace(/\b1\/2[\s-]?(days?)\b/g, 'half $1').split(/\s+/)
+  const hourRange = /^\d{1,2}(?::\d{2})?(?:am|pm)?-\d{1,2}(?::\d{2})?(?:am|pm)?$/
+  return tokens
+    .filter((t, i) => {
+      if (!hourRange.test(t)) return true
+      // "dec 21-23" and "21-23 dec" are date ranges.
+      const month = (w: string | undefined) => w !== undefined && MONTH_MAP[w.replace(/[.,]$/, '')] !== undefined
+      return month(tokens[i - 1]) || month(tokens[i + 1])
+    })
+    .join(' ')
+}
+
+/** Hours per day for a partial day, or undefined for a full work day. */
+function partialDayHours(text: string, hoursPerWorkDay: number): number | undefined {
+  if (/\bhalf[\s-]?days?\b/.test(text)) return hoursPerWorkDay / 2
+  const m = text.match(/\b(\d+(?:\.\d+)?)\s*(?:hours?|hrs?)\b/)
+  if (!m) return undefined
+  const hours = parseFloat(m[1])
+  return hours > 0 && hours < hoursPerWorkDay ? hours : undefined
+}
+
 export function processChat(input: string, state: AppState): ChatResponse {
-  const lower = input
-    .toLowerCase()
-    .trim()
-    .replace(/[?!]+$/, '')
-    .trim()
+  const lower = normalizeChatText(
+    input
+      .toLowerCase()
+      .trim()
+      .replace(/[?!]+$/, '')
+      .trim(),
+  )
   const today = parseISO(getNowInZone(state.profile.timezone || 'America/New_York').isoDate)
   const hoursPerDay = state.policy.hoursPerWorkDay
-  const isYearEndQuestion = /\b(year.?end|dec(ember)?\s+31|end\s+of\s+(the\s+)?year|eoy)\b/.test(
-    lower,
-  )
+  // Naming a specific date ("Dec 21-23", "4/15") makes it a question about
+  // those dates, not about the balance or sick days in general.
+  const namesDate = hasExplicitDate(lower, today)
+  // "Dec 31" alone is a year-end question; "take December 31 off" is a date.
+  const isYearEndQuestion =
+    /\b(year.?end|end\s+of\s+(the\s+)?year|eoy)\b/.test(lower) ||
+    (/\bdec(ember)?\s+31\b/.test(lower) &&
+      !/\b(off|take|book|plan|schedule|leave|vacation|pto)\b/.test(lower))
+  // Sick leave on specific dates is planned from the sick pool.
+  const hourSource: PlannedVacation['hourSource'] = /\bsick\b/.test(lower) ? 'sick' : 'any'
 
   // --- Greetings ---
   if (/^(hi|hello|hey|yo|sup|good\s+(morning|afternoon|evening))\b/.test(lower)) {
@@ -548,7 +714,8 @@ export function processChat(input: string, state: AppState): ChatResponse {
     const range = extractDateRange(lower, today)
     if (range) {
       const label = describeDateRange(range.start, range.end)
-      const a = analyzeRange(state, range.start, range.end)
+      const a = analyzeRange(state, range.start, range.end, hourSource)
+      if (a.locked) return lockedReply(a.locked)
       let text = `**Details for ${label}:**\n\n- **${a.workDays} work day${a.workDays !== 1 ? 's' : ''}**, ${fmt(a.needed)} hrs needed\n- Projected balance on ${format(range.start, 'MMM d')}: **${fmt(a.projection.totalAvailable)} hrs**\n- After time off: **${fmt(a.remaining)} hrs** remaining`
       if (a.projection.vacationBalance > 0)
         text += `\n\nBreakdown: ${fmt(a.projection.vacationBalance)} vacation + ${fmt(a.projection.sickBalance)} sick + ${fmt(a.projection.bankBalance)} bank`
@@ -568,6 +735,32 @@ export function processChat(input: string, state: AppState): ChatResponse {
     }
   }
 
+  // --- Balance on a date ("what's my balance on dec 15", "how many sick
+  // hours will I have on 3/1") --- a forecast, not a plan for that day.
+  if (
+    namesDate &&
+    !isYearEndQuestion &&
+    /\b(balance|will\s+i\s+have|remaining|left\s+on|show\s+me\s+my)\b/.test(lower) &&
+    !/\b(take|off|book|plan|schedule|need|afford|enough|after|use|request|trip)\b/.test(lower)
+  ) {
+    const range = extractDateRange(lower, today)
+    if (range) {
+      const day = range.start
+      const proj = projectBalance(state, day)
+      const when = format(day, 'MMM d, yyyy')
+      if (/\bsick\b/.test(lower)) {
+        return { text: `Projected **sick balance on ${when}: ${fmt(proj.sickBalance)} hrs**, after time off already planned.` }
+      }
+      const bankLine =
+        !state.policy.hideBankHours || proj.bankBalance !== 0
+          ? `\n- Bank: **${fmt(proj.bankBalance)} hrs**`
+          : ''
+      return {
+        text: `**Projected balance on ${when}: ${fmt(proj.totalAvailable)} hrs**, after time off already planned:\n- Vacation: **${fmt(proj.vacationBalance)} hrs**\n- Sick: **${fmt(proj.sickBalance)} hrs**${bankLine}`,
+      }
+    }
+  }
+
   // --- Balance ---
   if (
     /\b(balance|how\s+many\s+hours|how\s+much\s+do\s+i\s+have|what.*hours|my\s+hours|what.*balance)\b/.test(
@@ -575,7 +768,8 @@ export function processChat(input: string, state: AppState): ChatResponse {
     ) &&
     !/\bafford\b/.test(lower) &&
     !/\bsick\b/.test(lower) &&
-    !isYearEndQuestion
+    !isYearEndQuestion &&
+    !namesDate
   ) {
     const summary = getBalanceSummary(state)
     const hireDate = parseISO(state.profile.hireDate)
@@ -588,7 +782,11 @@ export function processChat(input: string, state: AppState): ChatResponse {
   }
 
   // --- Sick days ---
-  if (/\bsick\b/.test(lower)) {
+  // With specific dates it's a plan for those dates (from the sick pool),
+  // handled with the other dated questions below.
+  const isSickForfeitQuestion =
+    /\b(lose|losing|forfeit|carry.?over|expire|roll\s*over|use\s+it\s+or\s+lose)\b/.test(lower)
+  if (/\bsick\b/.test(lower) && (!namesDate || isSickForfeitQuestion)) {
     // Forfeiture / carry-over question — "will I lose sick hours?"
     if (
       /\b(lose|losing|forfeit|carry.?over|expire|roll\s*over|use\s+it\s+or\s+lose)\b/.test(lower)
@@ -656,30 +854,53 @@ export function processChat(input: string, state: AppState): ChatResponse {
 
   // --- For everything else: try to extract dates first, then decide intent ---
   const range = extractDateRange(lower, today)
+  // "How many hours do I need for …" is a question even though it says "need".
+  const isHowMany = /\bhow\s+(many|much)\b/.test(lower)
   const isQuestion =
+    isHowMany ||
     /\b(can\s+i|afford|enough|do\s+i\s+have|is\s+it\s+possible|able\s+to|will\s+i|would\s+i|could\s+i|should\s+i)\b/.test(
       lower,
     )
   const isRequest =
-    /\b(take\s+off|plan|schedule|book|i\s+want|i.?d\s+like|need|request|time\s+off|want\s+to|day\s+off|put\s+in|submit|use|block\s+off)\b/.test(
+    !isHowMany &&
+    (/\b(take\s+off|plan|schedule|book|i\s+want|i.?d\s+like|need|request|time\s+off|want\s+to|day\s+off|put\s+in|submit|use|block\s+off)\b/.test(
       lower,
-    ) || /\bthe\s+day\b/.test(lower)
+    ) ||
+      /\bthe\s+day\b/.test(lower))
 
   if (range) {
-    const label = describeDateRange(range.start, range.end)
-    const a = analyzeRange(state, range.start, range.end)
+    const partial = partialDayHours(lower, hoursPerDay)
+    const label =
+      describeDateRange(range.start, range.end) + (partial !== undefined ? ` (${fmt(partial)} hrs/day)` : '')
+    const a = analyzeRange(state, range.start, range.end, hourSource, partial)
+    if (a.locked) return lockedReply(a.locked)
     const action = {
       type: 'plan_vacation' as const,
       startDate: format(range.start, 'yyyy-MM-dd'),
       endDate: format(range.end, 'yyyy-MM-dd'),
+      ...(hourSource !== 'any' ? { hourSource } : {}),
+      ...(partial !== undefined ? { hoursPerDay: partial } : {}),
     }
-    const rolledNotice = range.rolledForward
-      ? `_Interpreting this as **${label}** (next year — that date already passed this year)._\n\n`
-      : ''
+    const rolledNotice =
+      (range.rolledForward
+        ? `_Interpreting this as **${label}** (next year — that date already passed this year)._\n\n`
+        : '') +
+      (a.mergesWith.length > 0
+        ? `_Overlaps time off you already planned (${a.mergesWith
+            .map((v) => describeDateRange(parseISO(v.startDate), parseISO(v.endDate)))
+            .join(', ')}); adding merges them, and only the new hours are counted._\n\n`
+        : '')
 
     if (a.allHolidayOrWeekend) {
       return {
         text: `${rolledNotice}**${label}** falls entirely on weekends and/or holidays — **no PTO needed**. You'd have **${fmt(a.projection.totalAvailable)} hrs** available if you needed them.`,
+      }
+    }
+
+    if (isHowMany && a.affordable) {
+      return {
+        text: `${rolledNotice}${label} is **${a.workDays} work day${a.workDays !== 1 ? 's' : ''}**: **${fmt(a.needed)} hrs** needed. You'll have **${fmt(a.projection.totalAvailable)} hrs** available, leaving **${fmt(a.remaining)} hrs** after.`,
+        action,
       }
     }
 

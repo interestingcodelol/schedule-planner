@@ -22,7 +22,9 @@ Deleting or changing recorded days refunds only their actual draw. Unchanged row
 - Quarter-hour partial days and entry-total actual hours retain distinct meanings
 - Accrual tier changes are prorated across a pay period
 - Jan 1 sick carryover cap precedes the annual grant and maximum-balance cap
+- Each paycheck's accrual (and each carry-over payout or sick forfeit) is credited in hundredths, as pay stubs show it, so forecasts and stored balances agree however often the app is opened
 - Accrual precedes PTO; vacation carryover and bank payout follow PTO on the same date
+- A payout dated today is settled once that day is over (tracked in `payoutsSettledThrough`), so PTO booked later the same day still draws before it; until then the forecast shows it as upcoming
 - Bank payout anchors fire on the exact date (default: Dec 31) or, with payday timing, on the first payday on/after each anchor; coincident anchors run once
 - Bank hiding is a display preference; existing nonzero bank amounts remain auditable in balance details
 

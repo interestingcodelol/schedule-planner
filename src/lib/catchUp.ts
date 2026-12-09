@@ -16,8 +16,10 @@ import type {
 } from './types'
 import {
   accrualForPeriod,
+  annualDate,
   bankPayoutDates,
   computeAccrualTier,
+  payoutsSettledThrough,
   firstPaydayOnOrAfter,
   getScheduledDeductions,
   newYearAccrualThrough,
@@ -161,6 +163,18 @@ export function catchUpState(state: AppState, now: Date = new Date()): CatchUpRe
     return { state, events: [], applied: false, syncedTo: lastSyncIso }
   }
 
+  // Payouts follow PTO on their date, so one dated today waits until the day
+  // is over: PTO booked later today must still draw before it. They settle
+  // through yesterday, tracked apart from lastSyncDate.
+  const payoutsSettledIso = payoutsSettledThrough(state.profile) ?? lastSyncIso
+  const payoutsSettled = startOfDay(parseISO(payoutsSettledIso))
+  const yesterdayIso = format(addDays(today, -1), 'yyyy-MM-dd')
+  let payoutWaitsToday = false
+  const isPayoutDue = (d: Date) => {
+    if (format(d, 'yyyy-MM-dd') === todayIso && isAfter(d, payoutsSettled)) payoutWaitsToday = true
+    return isAfter(d, payoutsSettled) && isBefore(d, today)
+  }
+
   const lastPayday = parseISO(state.profile.lastPaydayDate)
   const hireDate = parseISO(state.profile.hireDate)
   const events: CatchUpEvent[] = []
@@ -226,8 +240,8 @@ export function catchUpState(state: AppState, now: Date = new Date()): CatchUpRe
           const cap = state.policy.sickLeaveCarryoverCap
           let forfeited = 0
           if (cap !== undefined && pools.sick > cap) {
-            forfeited = pools.sick - cap
-            pools.sick = cap
+            forfeited = r2(pools.sick - cap)
+            pools.sick -= forfeited
           }
           if (forfeited > 0) {
             events.push({
@@ -258,8 +272,9 @@ export function catchUpState(state: AppState, now: Date = new Date()): CatchUpRe
 
   // --- Carryover-cap payouts ---------------------------------------------
   if (state.policy.carryoverCapStrategy !== 'unlimited') {
-    for (let y = startYear; y <= endYear; y++) {
-      const anchor = isoMidnight(
+    // A year early: a late-December anchor's payday can fall in January.
+    for (let y = startYear - 1; y <= endYear; y++) {
+      const anchor = annualDate(
         y,
         state.policy.carryoverPayoutDate.month,
         state.policy.carryoverPayoutDate.day,
@@ -269,7 +284,7 @@ export function catchUpState(state: AppState, now: Date = new Date()): CatchUpRe
         state.policy.payPeriodLengthDays,
         anchor,
       )
-      if (isAfter(payoutDate, lastSync) && !isAfter(payoutDate, today)) {
+      if (isPayoutDue(payoutDate)) {
         const payoutDateCopy = payoutDate
         pending.push({
           date: payoutDateCopy,
@@ -289,7 +304,7 @@ export function catchUpState(state: AppState, now: Date = new Date()): CatchUpRe
                 payoutDateCopy.getFullYear(),
                 payoutDateCopy,
               )
-              const paidOut = pools.vacation - newYearAccr - cap
+              const paidOut = r2(pools.vacation - newYearAccr - cap)
               if (paidOut > 0) {
                 pools.vacation -= paidOut
                 events.push({
@@ -313,7 +328,7 @@ export function catchUpState(state: AppState, now: Date = new Date()): CatchUpRe
   // extra year each side catches a payday from an adjacent calendar year.
   // Mirrors projection.ts exactly so projection and stored balances agree.
   for (const payday of bankPayoutDates(state.policy, lastPayday, startYear - 1, endYear + 1)) {
-    if (!isAfter(payday, lastSync) || isAfter(payday, today)) continue
+    if (!isPayoutDue(payday)) continue
     const pCopy = payday
     pending.push({
       date: pCopy,
@@ -460,13 +475,20 @@ export function catchUpState(state: AppState, now: Date = new Date()): CatchUpRe
           }
         })
 
+  // Only a payout waiting on today needs the marker; otherwise everything is
+  // settled through lastSyncDate (= today), the default when it is absent.
+  const { payoutsSettledThrough: _settled, ...profileRest } = state.profile
+  void _settled
   const newProfile: UserProfile = {
-    ...state.profile,
+    ...profileRest,
     currentVacationHours: r2(pools.vacation),
     currentSickHours: r2(pools.sick),
     currentBankHours: r2(pools.bank),
     lastPaydayDate: format(mostRecentPayday, 'yyyy-MM-dd'),
     lastSyncDate: todayIso,
+    ...(payoutWaitsToday
+      ? { payoutsSettledThrough: yesterdayIso }
+      : {}),
   }
 
   const newBankHoursLog =

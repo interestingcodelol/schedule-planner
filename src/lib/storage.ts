@@ -260,9 +260,12 @@ export function getTabId(): string {
   return TAB_ID
 }
 
-/** Build the canonical export filename for "now". */
+/** Build the canonical export filename for "now", dated in the user's local
+ * calendar (an evening export west of UTC must not be stamped tomorrow). */
 export function backupFilename(date = new Date()): string {
-  return `schedule-planner-backup-${date.toISOString().slice(0, 10)}.json`
+  const pad = (n: number) => String(n).padStart(2, '0')
+  const local = `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}`
+  return `schedule-planner-backup-${local}.json`
 }
 
 /** Wrap v2 data so pre-ledger importers reject it rather than double-debiting
@@ -497,6 +500,15 @@ export function validateImportedState(data: unknown): data is AppState {
   if (
     profile.lastSyncDate !== undefined &&
     (typeof profile.lastSyncDate !== 'string' || !isValidIsoDate(profile.lastSyncDate))
+  ) {
+    return false
+  }
+  // payoutsSettledThrough is newer still; absent means "same as lastSyncDate".
+  if (
+    profile.payoutsSettledThrough !== undefined &&
+    (typeof profile.payoutsSettledThrough !== 'string' ||
+      !isValidIsoDate(profile.payoutsSettledThrough) ||
+      (typeof profile.lastSyncDate === 'string' && profile.payoutsSettledThrough > profile.lastSyncDate))
   ) {
     return false
   }

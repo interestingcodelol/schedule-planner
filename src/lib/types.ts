@@ -97,6 +97,11 @@ export type UserProfile = {
    *  ledger so elapsed days, including today, are applied only once. Optional for
    *  backward compatibility; migrateState backfills it. */
   lastSyncDate?: string
+  /** ISO date through which carry-over and bank payouts have been applied.
+   *  Payouts follow PTO on their date, so a payout dated today waits until
+   *  the day is over (PTO booked later today still draws first). Absent in
+   *  older data: payouts are then settled through lastSyncDate. */
+  payoutsSettledThrough?: string
   /** ISO date the user last downloaded a backup (JSON or iCal). Drives
    *  the auto-backup reminder banner. */
   lastExportDate?: string

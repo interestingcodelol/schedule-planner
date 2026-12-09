@@ -151,14 +151,23 @@ export function CalendarDay({ date, currentMonth, onDayClick }: Props) {
   // exceed the cap — in that case the anchor day is still shown, but with
   // "no payout this year").
   const carryoverPayout = useMemo(() => {
-    const payoutDate = getCarryoverPayoutDate(state, date.getFullYear())
-    if (!payoutDate || !isSameDay(payoutDate, date)) return null
+    // The previous year's anchor too: a late-December anchor's payday can
+    // fall in January.
+    const isPayoutDay = [date.getFullYear() - 1, date.getFullYear()].some((y) => {
+      const payoutDate = getCarryoverPayoutDate(state, y)
+      return payoutDate !== null && isSameDay(payoutDate, date)
+    })
+    if (!isPayoutDay) return null
     const isoDate = format(date, 'yyyy-MM-dd')
-    const evt = projection?.events.find(
+    // A payout dated today is still pending (it settles after today's PTO),
+    // and a projection to today is just the current balance, so look one
+    // day further for it.
+    const source = isToday ? projectBalance(state, addDays(date, 1)) : projection
+    const evt = source?.events.find(
       (e) => e.type === 'carryover_adjustment' && e.date === isoDate,
     )
     return { amount: evt ? Math.abs(evt.delta) : 0 }
-  }, [state, date, projection])
+  }, [state, date, projection, isToday])
 
   const isLoggedPast = plannedVacation?.kind === 'logged_past'
   // Emoji/style reflect the pool the time off came from, NOT whether catch-up
@@ -180,8 +189,25 @@ export function CalendarDay({ date, currentMonth, onDayClick }: Props) {
     plannedVacation?.hoursPerDay ??
     state.policy.hoursPerWorkDay
   // Pools floor at zero, so shortfall must come from the projection ledger.
-  const isUnaffordable =
-    isPlannedVacation && !isWeekend && !isHolidayDay && (projection?.shortfall ?? 0) > 0.001
+  // Only THIS day's own deductions count: projection.shortfall is cumulative
+  // (every earlier trip's gap too), so using it turned every later planned day
+  // red once one trip was short, even days that are fully covered.
+  const dayShortfall = useMemo(() => {
+    if (!projection) return 0
+    const iso = format(date, 'yyyy-MM-dd')
+    return projection.events
+      .filter((e) => e.type === 'vacation_deduction' && e.date === iso && e.drawn)
+      .reduce(
+        (sum, e) =>
+          sum +
+          Math.max(
+            0,
+            (e.requestedHours ?? -e.delta) - e.drawn!.vacation - e.drawn!.sick - e.drawn!.bank,
+          ),
+        0,
+      )
+  }, [projection, date])
+  const isUnaffordable = isPlannedVacation && !isWeekend && !isHolidayDay && dayShortfall > 0.001
 
   const isLocked = !!plannedVacation?.locked
   const canPlanNew = !isWeekend && !isHolidayDay && isCurrentMonth && !isPast
@@ -284,7 +310,7 @@ export function CalendarDay({ date, currentMonth, onDayClick }: Props) {
       }
       if (isUnaffordable) {
         parts.push(
-          `⚠️ Not enough hours — ${fmt(projection?.shortfall ?? 0)} hrs of planned time off cannot be covered by this date`,
+          `⚠️ Not enough hours — ${fmt(dayShortfall)} hrs of planned time off cannot be covered on this day`,
         )
       }
     }
