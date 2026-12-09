@@ -83,10 +83,10 @@ describe('projectBalance', () => {
     const accrualEvents = result.events.filter((e) => e.type === 'accrual')
     expect(accrualEvents.length).toBeGreaterThan(0)
     accrualEvents.forEach((e) => {
-      expect(e.delta).toBeCloseTo(3.076, 2)
+      expect(e.delta).toBe(3.08) // 3.076 credited in hundredths
     })
 
-    const expectedBalance = 10 + accrualEvents.length * 3.076
+    const expectedBalance = 10 + accrualEvents.length * 3.08
     expect(result.vacationBalance).toBeCloseTo(expectedBalance, 1)
   })
 
@@ -965,7 +965,7 @@ describe('tier comparison is by value, surviving a JSON round-trip', () => {
     // After the single anniversary period, all later accruals are the flat
     // 5–10yr rate (4.615) — NOT a per-period prorated value.
     const [, ...rest] = cloneAccruals
-    rest.forEach((e) => expect(e.delta).toBeCloseTo(4.615, 3))
+    rest.forEach((e) => expect(e.delta).toBe(4.62)) // 4.615 in hundredths
   })
 })
 

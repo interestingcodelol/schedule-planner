@@ -424,6 +424,20 @@ export function accrualForPeriod(
   periodStart: Date,
   payday: Date,
 ): number {
+  // Each paycheck's accrual is credited in hundredths, as pay stubs show it.
+  // Stored balances are hundredths too, so rounding here (rather than the
+  // running total) keeps the forecast, a daily reconcile and a months-late
+  // one on exactly the same numbers. Rounding the total drifted up to
+  // 0.1 hrs a year depending on how often the app was opened.
+  return r2(rawAccrualForPeriod(policy, hireDate, periodStart, payday))
+}
+
+function rawAccrualForPeriod(
+  policy: PolicyConfig,
+  hireDate: Date,
+  periodStart: Date,
+  payday: Date,
+): number {
   const periodDays = differenceInCalendarDays(payday, periodStart)
   if (periodDays <= 0) {
     const yos = differenceInYears(payday, hireDate)
@@ -1000,8 +1014,8 @@ export function projectBalance(
       const carryoverCap = state.policy.sickLeaveCarryoverCap
       let forfeited = 0
       if (carryoverCap !== undefined && sickBalance > carryoverCap) {
-        forfeited = sickBalance - carryoverCap
-        sickBalance = carryoverCap
+        forfeited = r2(sickBalance - carryoverCap)
+        sickBalance -= forfeited
       }
       const grant = pe.process()
       // The grant tops up to the maximum but never lowers the balance (a
@@ -1044,7 +1058,7 @@ export function projectBalance(
           pe.date.getFullYear(),
           pe.date,
         )
-        const paidOut = vacationBalance - newYearAccr - cap
+        const paidOut = r2(vacationBalance - newYearAccr - cap)
         if (paidOut > 0) {
           totalCarryoverAdjustment += paidOut
           vacationBalance -= paidOut

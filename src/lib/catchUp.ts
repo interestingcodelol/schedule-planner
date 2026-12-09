@@ -240,8 +240,8 @@ export function catchUpState(state: AppState, now: Date = new Date()): CatchUpRe
           const cap = state.policy.sickLeaveCarryoverCap
           let forfeited = 0
           if (cap !== undefined && pools.sick > cap) {
-            forfeited = pools.sick - cap
-            pools.sick = cap
+            forfeited = r2(pools.sick - cap)
+            pools.sick -= forfeited
           }
           if (forfeited > 0) {
             events.push({
@@ -304,7 +304,7 @@ export function catchUpState(state: AppState, now: Date = new Date()): CatchUpRe
                 payoutDateCopy.getFullYear(),
                 payoutDateCopy,
               )
-              const paidOut = pools.vacation - newYearAccr - cap
+              const paidOut = r2(pools.vacation - newYearAccr - cap)
               if (paidOut > 0) {
                 pools.vacation -= paidOut
                 events.push({

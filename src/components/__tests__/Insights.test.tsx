@@ -135,8 +135,8 @@ describe('year-end insights', () => {
     })
     state.policy = { ...state.policy, sickLeaveCarryoverCap: 40 }
     const text = show(state, '2026-11-24')
-    // 60 + two December accruals (Dec 4, Dec 18) at the 6–10 year rate.
-    expect(text).toContain('Into 2027: 69.23 vacation hrs carry over')
+    // 60 + two December accruals (Dec 4, Dec 18) at the 6–10 year rate (4.62).
+    expect(text).toContain('Into 2027: 69.24 vacation hrs carry over')
     expect(text).toContain('sick leave resets to 65 hrs on Jan 1')
     expect(text).toContain('6 bank hrs projected to be paid out on Dec 31')
   })

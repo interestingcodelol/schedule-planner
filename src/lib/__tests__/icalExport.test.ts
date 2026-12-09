@@ -170,7 +170,7 @@ describe('iCal payday accrual amounts', () => {
       const ordinaryEvent = events.find((entry) => entry.includes('UID:payday-20261023@'))!
       expect(ordinaryEvent).toContain('SUMMARY:💰 Payday (+4.62 hrs vacation)')
       const payday = parseISO('2026-10-23')
-      expect(accrualForPeriod(state.policy, parseISO(state.profile.hireDate), addDays(payday, -14), payday)).toBe(4.615)
+      expect(accrualForPeriod(state.policy, parseISO(state.profile.hireDate), addDays(payday, -14), payday)).toBe(4.62) // 4.615 credited in hundredths
     },
   )
 })

@@ -100,7 +100,7 @@ describe('per-day scheduled PTO booking', () => {
       date: '2026-06-16', vacationId: 'trip', requestedHours: 8,
       drawn: expect.objectContaining({ bank: 2, sick: 0 }),
     }))
-    expect(projection.events.find((e) => e.vacationId === 'trip')?.drawn?.vacation).toBeCloseTo(4.076, 8)
+    expect(projection.events.find((e) => e.vacationId === 'trip')?.drawn?.vacation).toBeCloseTo(4.08, 8) // 1 + one 3.08 accrual
     expect(projection.shortfall).toBe(1.92)
     expect(projection.bankPayout).toBe(0)
   })
