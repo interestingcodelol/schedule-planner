@@ -115,3 +115,16 @@ describe('ChatAssistant interrupted and repeated flows', () => {
     expect(vi.mocked(processChat).mock.calls[2][0]).toBe('How about today?')
   })
 })
+
+describe('ChatAssistant focus', () => {
+  it('returns focus to the button that opened it when it closes', () => {
+    const opener = document.createElement('button')
+    document.body.appendChild(opener)
+    opener.focus()
+    const { unmount } = render(<ChatAssistant onClose={vi.fn()} />)
+    expect(screen.getByRole('textbox')).toHaveFocus()
+    unmount()
+    expect(opener).toHaveFocus()
+    opener.remove()
+  })
+})

@@ -47,8 +47,14 @@ export function ChatAssistant({ onClose }: { onClose: () => void }) {
     if (scrollRef.current) scrollRef.current.scrollTop = scrollRef.current.scrollHeight
   }, [messages, isTyping])
 
+  // Focus the input on open and hand focus back to whatever opened the chat
+  // when it closes, so keyboard users don't land at the top of the page.
   useEffect(() => {
+    const opener = document.activeElement instanceof HTMLElement ? document.activeElement : null
     inputRef.current?.focus()
+    return () => {
+      if (opener?.isConnected) opener.focus()
+    }
   }, [])
 
   // Close on Escape for keyboard users.
