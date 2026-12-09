@@ -185,8 +185,25 @@ export function CalendarDay({ date, currentMonth, onDayClick }: Props) {
     plannedVacation?.hoursPerDay ??
     state.policy.hoursPerWorkDay
   // Pools floor at zero, so shortfall must come from the projection ledger.
-  const isUnaffordable =
-    isPlannedVacation && !isWeekend && !isHolidayDay && (projection?.shortfall ?? 0) > 0.001
+  // Only THIS day's own deductions count: projection.shortfall is cumulative
+  // (every earlier trip's gap too), so using it turned every later planned day
+  // red once one trip was short, even days that are fully covered.
+  const dayShortfall = useMemo(() => {
+    if (!projection) return 0
+    const iso = format(date, 'yyyy-MM-dd')
+    return projection.events
+      .filter((e) => e.type === 'vacation_deduction' && e.date === iso && e.drawn)
+      .reduce(
+        (sum, e) =>
+          sum +
+          Math.max(
+            0,
+            (e.requestedHours ?? -e.delta) - e.drawn!.vacation - e.drawn!.sick - e.drawn!.bank,
+          ),
+        0,
+      )
+  }, [projection, date])
+  const isUnaffordable = isPlannedVacation && !isWeekend && !isHolidayDay && dayShortfall > 0.001
 
   const isLocked = !!plannedVacation?.locked
   const canPlanNew = !isWeekend && !isHolidayDay && isCurrentMonth && !isPast
@@ -289,7 +306,7 @@ export function CalendarDay({ date, currentMonth, onDayClick }: Props) {
       }
       if (isUnaffordable) {
         parts.push(
-          `⚠️ Not enough hours — ${fmt(projection?.shortfall ?? 0)} hrs of planned time off cannot be covered by this date`,
+          `⚠️ Not enough hours — ${fmt(dayShortfall)} hrs of this day's time off cannot be covered`,
         )
       }
     }
