@@ -312,6 +312,19 @@ export default function App() {
             )
           : []
 
+      // A locked trip is protected from edits; merging would silently move its
+      // dates and change its hours and source. Refuse instead.
+      const lockedOverlap = overlapping.find((v) => v.locked)
+      if (lockedOverlap) {
+        setTimeout(() => {
+          showToast({
+            message: `Not added: it overlaps your locked time off ${lockedOverlap.startDate} to ${lockedOverlap.endDate}. Unlock that entry first to change it.`,
+            duration: 8000,
+          })
+        }, 0)
+        return prev
+      }
+
       if (overlapping.length > 0) {
         const allDates = [
           vacation.startDate,
@@ -323,8 +336,9 @@ export default function App() {
 
         // Preserve data across the merge instead of discarding the overlapped
         // entries' fields. Notes are concatenated (distinct, joined with " · "),
-        // hoursPerDay takes the MIN (most conservative), and most other fields
-        // prefer the incoming entry but fall back to any overlapped value.
+        // hoursPerDay takes the MAX (an unset value means a full work day), and
+        // most other fields prefer the incoming entry but fall back to any
+        // overlapped value.
         const merged = [...overlapping, vacation]
         const notes = Array.from(
           new Set(
@@ -335,11 +349,15 @@ export default function App() {
         )
         const mergedNote = notes.length > 0 ? notes.join(' · ') : undefined
 
-        const hoursPerDayValues = merged
-          .map((v) => v.hoursPerDay)
-          .filter((h): h is number => typeof h === 'number')
-        const mergedHoursPerDay =
-          hoursPerDayValues.length > 0 ? Math.min(...hoursPerDayValues) : undefined
+        // One entry has one hours-per-day, so the merged range gets the largest:
+        // every overlapped day is a day the user asked to have off, and taking
+        // the smallest turned a full week added over a 2-hour appointment into
+        // a week of 2-hour days. Unset means a full day, so it wins outright.
+        const mergedHoursPerDay = merged.some((v) => v.hoursPerDay === undefined)
+          ? undefined
+          : Math.max(...merged.map((v) => v.hoursPerDay as number))
+        const hoursSource =
+          [vacation, ...overlapping].find((v) => v.hoursPerDay === mergedHoursPerDay) ?? vacation
 
         // Keep a consistent hourSource: prefer the incoming entry's. If the
         // overlapped entries used a different source, note it rather than
@@ -368,10 +386,10 @@ export default function App() {
           debitedFrom: undefined,
           note: finalNote,
           hoursPerDay: mergedHoursPerDay,
-          // Prefer incoming display/time fields, but keep an overlapped value
-          // when the incoming entry doesn't supply one.
-          timeOffStart: vacation.timeOffStart ?? firstOverlap.timeOffStart,
-          timeOffEnd: vacation.timeOffEnd ?? firstOverlap.timeOffEnd,
+          // Partial-day times belong to the entry whose hours won (incoming
+          // first); a full-day merge has none.
+          timeOffStart: hoursSource.timeOffStart,
+          timeOffEnd: hoursSource.timeOffEnd,
           customEmoji: vacation.customEmoji ?? firstOverlap.customEmoji,
         }
 

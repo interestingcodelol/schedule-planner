@@ -306,7 +306,7 @@ export function CalendarDay({ date, currentMonth, onDayClick }: Props) {
       }
       if (isUnaffordable) {
         parts.push(
-          `⚠️ Not enough hours — ${fmt(dayShortfall)} hrs of this day's time off cannot be covered`,
+          `⚠️ Not enough hours — ${fmt(dayShortfall)} hrs of planned time off cannot be covered on this day`,
         )
       }
     }

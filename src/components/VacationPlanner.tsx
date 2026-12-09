@@ -231,6 +231,20 @@ export function VacationPlanner() {
       setWhatIfError('Vacation cannot exceed 1 year')
       return
     }
+    // Locked time off can't be changed, and adding over it would merge into it.
+    const lockedOverlap = state.plannedVacations.find(
+      (v) =>
+        v.locked &&
+        (v.kind ?? 'planned') === 'planned' &&
+        v.startDate <= whatIfEnd &&
+        v.endDate >= whatIfStart,
+    )
+    if (lockedOverlap) {
+      setWhatIfError(
+        `Overlaps your locked time off ${lockedOverlap.startDate} to ${lockedOverlap.endDate}. Unlock it first.`,
+      )
+      return
+    }
 
     // Validate the typed per-day hours before constructing the entry. The HTML
     // min/max/step attributes are only spinner hints — a typed value bypasses
