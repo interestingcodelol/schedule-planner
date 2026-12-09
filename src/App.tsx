@@ -18,6 +18,7 @@ import { getNowInZone } from './lib/timeUtils'
 import { migrateState } from './lib/migrate'
 import { applyDebit, applyRefund, applyBreakdownRefund } from './lib/balances'
 import { unbookPlannedEntry, unbookPlannedDates, preparePlannedEdit } from './lib/plannedLedger'
+import { planAddition } from './lib/plannedMerge'
 import { bankPayoutDates, countWorkDays } from './lib/projection'
 import { format, parseISO } from 'date-fns'
 import { showMoveNoticeOnce } from './migration/moveNotice'
@@ -296,115 +297,31 @@ export default function App() {
   const addVacation = useCallback((vacation: PlannedVacation) => {
     setAppData((prev) => {
       if (!prev.state) return prev
-      const newVacations = [...prev.state.plannedVacations]
-      // Only auto-merge PLANNED entries with other overlapping PLANNED entries.
-      // Never merge a logged_past entry (it already mutated balances) and never
-      // merge across kind — doing so corrupts balances. logged_past incoming
-      // entries don't come through addVacation, but guard anyway.
-      const incomingKind = vacation.kind ?? 'planned'
-      const overlapping =
-        incomingKind === 'planned'
-          ? newVacations.filter(
-              (v) =>
-                (v.kind ?? 'planned') === 'planned' &&
-                v.startDate <= vacation.endDate &&
-                v.endDate >= vacation.startDate,
-            )
-          : []
-
-      // A locked trip is protected from edits; merging would silently move its
-      // dates and change its hours and source. Refuse instead.
-      const lockedOverlap = overlapping.find((v) => v.locked)
-      if (lockedOverlap) {
+      // Overlapping planned entries merge (lib/plannedMerge has the rules).
+      const plan = planAddition(prev.state, vacation)
+      if (plan.kind === 'locked') {
+        const { locked } = plan
         setTimeout(() => {
           showToast({
-            message: `Not added: it overlaps your locked time off ${lockedOverlap.startDate} to ${lockedOverlap.endDate}. Unlock that entry first to change it.`,
+            message: `Not added: it overlaps your locked time off ${locked.startDate} to ${locked.endDate}. Unlock that entry first to change it.`,
             duration: 8000,
           })
         }, 0)
         return prev
       }
-
-      if (overlapping.length > 0) {
-        const allDates = [
-          vacation.startDate,
-          vacation.endDate,
-          ...overlapping.flatMap((v) => [v.startDate, v.endDate]),
-        ].sort()
-        const mergedStart = allDates[0]
-        const mergedEnd = allDates[allDates.length - 1]
-
-        // Preserve data across the merge instead of discarding the overlapped
-        // entries' fields. Notes are concatenated (distinct, joined with " · "),
-        // hoursPerDay takes the MAX (an unset value means a full work day), and
-        // most other fields prefer the incoming entry but fall back to any
-        // overlapped value.
-        const merged = [...overlapping, vacation]
-        const notes = Array.from(
-          new Set(
-            merged
-              .map((v) => v.note?.trim())
-              .filter((n): n is string => !!n),
-          ),
-        )
-        const mergedNote = notes.length > 0 ? notes.join(' · ') : undefined
-
-        // One entry has one hours-per-day, so the merged range gets the largest:
-        // every overlapped day is a day the user asked to have off, and taking
-        // the smallest turned a full week added over a 2-hour appointment into
-        // a week of 2-hour days. Unset means a full day, so it wins outright.
-        const mergedHoursPerDay = merged.some((v) => v.hoursPerDay === undefined)
-          ? undefined
-          : Math.max(...merged.map((v) => v.hoursPerDay as number))
-        const hoursSource =
-          [vacation, ...overlapping].find((v) => v.hoursPerDay === mergedHoursPerDay) ?? vacation
-
-        // Keep a consistent hourSource: prefer the incoming entry's. If the
-        // overlapped entries used a different source, note it rather than
-        // silently dropping it.
-        const distinctSources = Array.from(new Set(merged.map((v) => v.hourSource)))
-        const sourceNote =
-          distinctSources.length > 1
-            ? `sources merged: ${distinctSources.join(', ')}`
-            : undefined
-        const finalNote =
-          sourceNote && mergedNote
-            ? `${mergedNote} · ${sourceNote}`
-            : sourceNote ?? mergedNote
-
-        // Undo elapsed, recorded days before replacing overlapping plans.
-        // The merged plan's current deduction is then derived exactly once.
-        const unbooked = overlapping.reduce((current, entry) => unbookPlannedEntry(current, entry.id), prev.state)
-        const firstOverlap = overlapping[0]
-        const mergedEntry: PlannedVacation = {
-          ...firstOverlap,
-          ...vacation,
-          startDate: mergedStart,
-          endDate: mergedEnd,
-          kind: 'planned',
-          appliedDeductions: undefined,
-          debitedFrom: undefined,
-          note: finalNote,
-          hoursPerDay: mergedHoursPerDay,
-          // Partial-day times belong to the entry whose hours won (incoming
-          // first); a full-day merge has none.
-          timeOffStart: hoursSource.timeOffStart,
-          timeOffEnd: hoursSource.timeOffEnd,
-          customEmoji: vacation.customEmoji ?? firstOverlap.customEmoji,
-        }
-
-        const filtered = newVacations.filter((v) => !overlapping.includes(v))
-        filtered.push(mergedEntry)
+      if (plan.kind === 'merge') {
+        const { startDate, endDate } = plan.merged
+        const n = plan.overlapping.length
         setTimeout(() => {
           showToast({
             message:
-              overlapping.length === 1
-                ? `Merged with overlapping entry → ${mergedStart} to ${mergedEnd}`
-                : `Merged with ${overlapping.length} overlapping entries → ${mergedStart} to ${mergedEnd}`,
+              n === 1
+                ? `Merged with overlapping entry → ${startDate} to ${endDate}`
+                : `Merged with ${n} overlapping entries → ${startDate} to ${endDate}`,
             duration: 6000,
           })
         }, 0)
-        return { ...prev, state: { ...unbooked, plannedVacations: filtered } }
+        return { ...prev, state: plan.state }
       }
 
       // Undo of an active trip must restore its exact dated draws, including
@@ -420,7 +337,7 @@ export default function App() {
           currentVacationHours:r2(prev.state.profile.currentVacationHours-restoredDraw.vacation),
           currentSickHours:r2(prev.state.profile.currentSickHours-restoredDraw.sick),
           currentBankHours:r2(prev.state.profile.currentBankHours-restoredDraw.bank)},
-        plannedVacations: [...newVacations, vacation] } }
+        plannedVacations: [...prev.state.plannedVacations, vacation] } }
     })
   }, [])
 

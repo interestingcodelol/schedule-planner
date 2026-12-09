@@ -130,7 +130,7 @@ export function ChatAssistant({ onClose }: { onClose: () => void }) {
       id: crypto.randomUUID(),
       startDate: msg.action.startDate,
       endDate: msg.action.endDate,
-      hourSource: 'any',
+      hourSource: msg.action.hourSource ?? 'any',
       note: msg.action.note,
       locked: false,
     })

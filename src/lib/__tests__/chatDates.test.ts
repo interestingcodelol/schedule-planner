@@ -74,3 +74,48 @@ describe('a bare number is never a year', () => {
     expect(range('book dec 21 for 23 hours')).toBe('2026-12-21..2026-12-21')
   })
 })
+
+describe('chat answers dated questions about those dates', () => {
+  const ask = (text: string, state = makeState()) => processChat(text, state)
+
+  it('"Can I take December 31 off?" is about Dec 31, not the year-end projection', () => {
+    on('2026-12-09')
+    const r = ask('Can I take December 31 off?')
+    expect(r.text).not.toMatch(/Year-end projection/)
+    expect(r.text).toMatch(/Dec 31/)
+  })
+
+  it('"Year-end projection" and "what will I have on Dec 31" still give the projection', () => {
+    on('2026-12-09')
+    expect(ask('Year-end projection').text).toMatch(/Year-end projection/)
+    expect(ask('what will I have on dec 31').text).toMatch(/Year-end projection/)
+  })
+
+  it('"How many hours do I need for Dec 21-23?" answers for those dates', () => {
+    on('2026-12-09')
+    const r = ask('How many hours do I need for Dec 21-23?')
+    expect(r.text).toMatch(/24 hrs/)
+    expect(r.text).not.toMatch(/You currently have/)
+  })
+
+  it('"Can I take sick leave Dec 14-15?" checks those dates from the sick pool', () => {
+    on('2026-12-09')
+    const s = makeState()
+    s.profile.currentSickHours = 4 // vacation is plentiful, sick is not
+    const r = ask('Can I take sick leave Dec 14-15?', s)
+    expect(r.text).toMatch(/Not enough hours/)
+    expect(ask('Will I lose sick hours?').text).toMatch(/forfeit|on track/)
+  })
+
+  it('counts only hours not already planned', () => {
+    on('2026-12-09')
+    const s = makeState()
+    s.plannedVacations = [
+      { id: 'p', startDate: '2026-12-21', endDate: '2026-12-22', hourSource: 'any', locked: false },
+    ]
+    const r = ask('book dec 21 to 23', s)
+    expect(r.text).toMatch(/\*\*8 hrs\*\* needed/)
+    expect(r.text).toMatch(/already planned/)
+    expect(r.action).toMatchObject({ startDate: '2026-12-21', endDate: '2026-12-23' })
+  })
+})

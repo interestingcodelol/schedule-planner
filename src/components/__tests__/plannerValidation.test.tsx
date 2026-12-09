@@ -70,9 +70,28 @@ describe('Time Off Planner', () => {
     }
     const addVacation = mount(fixture([locked]))
     pick('2026-10-08', '2026-10-13')
-    fireEvent.click(screen.getByRole('button', { name: 'Add to calendar' }))
-    expect(addVacation).not.toHaveBeenCalled()
+    // Said in the preview, with nothing to add.
     expect(screen.getByText(/Overlaps your locked time off/)).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Add to calendar' })).not.toBeInTheDocument()
+    expect(addVacation).not.toHaveBeenCalled()
+  })
+})
+
+describe('Time Off Planner with time off already planned', () => {
+  // Days already covered by a planned entry used to be counted as needed
+  // again, and the preview measured the range on top of the entry it replaces.
+  it('counts only the new hours and says the entries merge', () => {
+    const existing: PlannedVacation = {
+      id: 'E',
+      startDate: '2026-10-19',
+      endDate: '2026-10-20',
+      hourSource: 'any',
+      locked: false,
+    }
+    mount(fixture([existing]))
+    pick('2026-10-19', '2026-10-23') // Mon–Fri; Mon–Tue already planned
+    expect(screen.getByText('Needed').parentElement).toHaveTextContent('24 hrs')
+    expect(screen.getByText(/Adding merges them into one entry/)).toBeInTheDocument()
   })
 })
 

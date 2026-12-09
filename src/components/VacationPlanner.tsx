@@ -11,6 +11,7 @@ import {
 } from 'date-fns'
 import { Plus, AlertTriangle, CheckCircle, XCircle, CalendarSearch } from 'lucide-react'
 import { useAppState } from '../context'
+import { plannedHours, previewAddition } from '../lib/plannedMerge'
 import { showToast } from '../lib/toastBus'
 import { roundToQuarter, getNowInZone } from '../lib/timeUtils'
 import {
@@ -57,10 +58,9 @@ export function VacationPlanner() {
     if (!Number.isFinite(rawHours) || rawHours < 0.25 || rawHours > state.policy.hoursPerWorkDay)
       return { error: `Hours per day must be between 0.25 and ${state.policy.hoursPerWorkDay}` }
     const hrsPerDay = roundToQuarter(rawHours)
-    const hoursNeeded = workDays * hrsPerDay
     const isPartial = hrsPerDay < state.policy.hoursPerWorkDay
 
-    const hypotheticalTrip: PlannedVacation = {
+    const requestedTrip: PlannedVacation = {
       id: '__preview__',
       startDate: whatIfStart,
       endDate: whatIfEnd,
@@ -69,6 +69,21 @@ export function VacationPlanner() {
       locked: false,
       kind: 'planned',
     }
+
+    // Preview what adding will actually save: overlapping planned entries merge
+    // into one, so measure the merged entry against the plan without them, and
+    // count only hours that aren't already planned.
+    const preview = previewAddition(state, requestedTrip)
+    if (preview.locked) {
+      return {
+        error: `Overlaps your locked time off ${preview.locked.startDate} to ${preview.locked.endDate}. Unlock it first.`,
+      }
+    }
+    const planState = preview.base
+    const hypotheticalTrip = preview.trip
+    const mergedHours = plannedHours(hypotheticalTrip, state.policy)
+    const hoursNeeded = preview.newHours
+    const mergesWith = preview.overlapping
 
     // Project across the trip AND every subsequent planned entry so we can
     // tell three states apart:
@@ -80,7 +95,7 @@ export function VacationPlanner() {
       return e > latest ? e : latest
     }, end)
     const horizon = endOfYear(start) > latestPlannedEnd ? endOfYear(start) : latestPlannedEnd
-    const impact = analyzeTripImpact(state, hypotheticalTrip, horizon)
+    const impact = analyzeTripImpact(planState, hypotheticalTrip, horizon)
 
     const affordable = impact.tripItselfShortfall === 0 && impact.downstreamShortfall === 0
     const conflictsLater = impact.tripItselfShortfall === 0 && impact.downstreamShortfall > 0
@@ -99,10 +114,10 @@ export function VacationPlanner() {
     let conflictCount = 0
     if (conflictsLater) {
       const hypotheticalState: AppState = {
-        ...state,
-        plannedVacations: [...state.plannedVacations, hypotheticalTrip],
+        ...planState,
+        plannedVacations: [...planState.plannedVacations, hypotheticalTrip],
       }
-      const futureExisting = state.plannedVacations
+      const futureExisting = planState.plannedVacations
         .filter((v) => v.kind !== 'logged_past' && !isBefore(parseISO(v.endDate), today))
         .sort((a, b) => a.startDate.localeCompare(b.startDate))
       for (const v of futureExisting) {
@@ -112,7 +127,7 @@ export function VacationPlanner() {
         const tripHrs =
           v.actualHoursUsed ?? (v.hoursPerDay ?? state.policy.hoursPerWorkDay) * tripWorkDays
 
-        const baselineEnd = projectBalance(state, vEnd)
+        const baselineEnd = projectBalance(planState, vEnd)
         const stateMinusV: AppState = {
           ...hypotheticalState,
           plannedVacations: hypotheticalState.plannedVacations.filter((p) => p.id !== v.id),
@@ -145,7 +160,7 @@ export function VacationPlanner() {
 
     let suggestion: Date | null = null
     if (impact.tripItselfShortfall > 0) {
-      suggestion = earliestAffordableTripStart(state, hypotheticalTrip, start)
+      suggestion = earliestAffordableTripStart(planState, hypotheticalTrip, parseISO(hypotheticalTrip.startDate))
     }
 
     let funNote = ''
@@ -161,7 +176,7 @@ export function VacationPlanner() {
     // (clamped at 0 for display purposes).
     const replenishedDuringTrip = Math.max(
       0,
-      impact.balanceAfterTrip + hoursNeeded - impact.balanceBeforeTrip,
+      impact.balanceAfterTrip + mergedHours - impact.balanceBeforeTrip,
     )
 
     // Auto-mode split preview: for source='any', simulate the bank→vacation→sick
@@ -172,8 +187,8 @@ export function VacationPlanner() {
     // add to vacation.
     let autoSplit: { bank: number; vacation: number; sick: number } | null = null
     if (whatIfSource === 'any') {
-      const before = projectBalance(state, subDays(start, 1))
-      let remaining = hoursNeeded
+      const before = projectBalance(planState, subDays(parseISO(hypotheticalTrip.startDate), 1))
+      let remaining = mergedHours
       const fromBank = Math.min(remaining, Math.max(0, before.bankBalance))
       remaining -= fromBank
       const fromVac = Math.min(remaining, Math.max(0, before.vacationBalance))
@@ -199,6 +214,8 @@ export function VacationPlanner() {
       isPartial,
       hrsPerDay,
       autoSplit,
+      mergesWith,
+      mergedRange: { start: hypotheticalTrip.startDate, end: hypotheticalTrip.endDate },
     }
   }, [whatIfStart, whatIfEnd, whatIfHours, whatIfSource, state, today])
 
@@ -439,6 +456,22 @@ export function VacationPlanner() {
                   {whatIfResult.affordable && whatIfResult.funNote && (
                     <div className="text-xs font-normal opacity-80 mt-0.5">
                       {whatIfResult.funNote}
+                    </div>
+                  )}
+                  {whatIfResult.mergesWith.length > 0 && (
+                    <div className="text-xs font-normal opacity-90 mt-1 leading-snug">
+                      Overlaps time off you already planned (
+                      {whatIfResult.mergesWith
+                        .map((v) =>
+                          v.startDate === v.endDate
+                            ? format(parseISO(v.startDate), 'MMM d')
+                            : `${format(parseISO(v.startDate), 'MMM d')} – ${format(parseISO(v.endDate), 'MMM d')}`,
+                        )
+                        .join(', ')}
+                      ). Adding merges them into one entry,{' '}
+                      {format(parseISO(whatIfResult.mergedRange.start), 'MMM d')} –{' '}
+                      {format(parseISO(whatIfResult.mergedRange.end), 'MMM d')}; only the new hours
+                      are counted.
                     </div>
                   )}
                   {whatIfResult.conflictsLater && whatIfResult.firstConflict && (

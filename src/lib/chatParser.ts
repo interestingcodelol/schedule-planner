@@ -16,6 +16,7 @@ import {
   isBefore,
   subDays,
 } from 'date-fns'
+import { plannedHours, previewAddition } from './plannedMerge'
 import type { AppState, PlannedVacation } from './types'
 import {
   analyzeTripImpact,
@@ -36,6 +37,8 @@ export type ChatResponse = {
     startDate: string
     endDate: string
     note?: string
+    /** Pool to draw from; unset means Auto. */
+    hourSource?: PlannedVacation['hourSource']
   }
 }
 
@@ -239,6 +242,10 @@ function dateAtStart(text: string, today: Date): Date | null {
 
 /** Does the text name a specific date anywhere ("Friday Jan 8", "on 4/15")? */
 function hasExplicitDate(text: string, today: Date): boolean {
+  // A month name followed by a day ("dec 21-23", "December 31") or a numeric
+  // month/day ("4/15") names a date even when it is part of a range.
+  const monthDay = new RegExp(`\\b(?:${Object.keys(MONTH_MAP).join('|')})\\s+\\d{1,2}\\b`)
+  if (monthDay.test(text) || /\b\d{1,2}\/\d{1,2}\b/.test(text)) return true
   const tokens = text.replace(/[,?!.]/g, '').split(/\s+/)
   return tokens.some(
     (t, i) =>
@@ -544,19 +551,32 @@ function describeDateRange(start: Date, end: Date): string {
 // back as "0 hrs short".
 const SHORTFALL_EPSILON = 0.01
 
-function analyzeRange(state: AppState, start: Date, end: Date) {
-  const hoursPerDay = state.policy.hoursPerWorkDay
+function analyzeRange(
+  state: AppState,
+  start: Date,
+  end: Date,
+  hourSource: PlannedVacation['hourSource'] = 'any',
+) {
   const workDays = countWorkDays(start, end, state.policy)
-  const needed = workDays * hoursPerDay
-
-  const proposedTrip: PlannedVacation = {
+  const requested: PlannedVacation = {
     id: '__chat_preview__',
     startDate: format(start, 'yyyy-MM-dd'),
     endDate: format(end, 'yyyy-MM-dd'),
-    hourSource: 'any',
+    hourSource,
     locked: false,
     kind: 'planned',
   }
+  // Measure what adding would actually save: overlapping planned entries merge
+  // into one, and days they already cover aren't needed again.
+  const preview = previewAddition(state, requested)
+  if (preview.locked) {
+    return { locked: preview.locked, workDays }
+  }
+  const proposedTrip = preview.trip
+  const needed = preview.newHours
+  const mergesWith = preview.overlapping
+  const mergedHours = plannedHours(proposedTrip, state.policy)
+  state = preview.base
 
   const latestPlannedEnd = state.plannedVacations.reduce<Date>((latest, v) => {
     const e = parseISO(v.endDate)
@@ -572,22 +592,25 @@ function analyzeRange(state: AppState, start: Date, end: Date) {
   const conflictsLater = tripShort === 0 && downstreamShort > 0
   const allHolidayOrWeekend = workDays === 0
   const remaining = Math.max(0, impact.balanceAfterTrip)
-  const earliest = tripShort > 0 ? earliestAffordableTripStart(state, proposedTrip, start) : null
+  const earliest =
+    tripShort > 0 ? earliestAffordableTripStart(state, proposedTrip, parseISO(proposedTrip.startDate)) : null
 
   // Synthesised projection-shape for chat's existing string templates.
   // `totalAvailable` here is the hours available FOR the trip (start balance
   // plus any mid-trip replenishment), matching how the templates use it in
   // the "you'll have X available, leaving Y after" phrasing.
   const projection = {
-    totalAvailable: impact.balanceAfterTrip + needed,
+    totalAvailable: impact.balanceAfterTrip + mergedHours,
     vacationBalance: impact.vacationAfterTrip,
     sickBalance: impact.sickAfterTrip,
     bankBalance: impact.bankAfterTrip,
   }
 
   return {
+    locked: undefined,
     workDays,
     needed,
+    mergesWith,
     projection,
     affordable,
     conflictsLater,
@@ -600,6 +623,13 @@ function analyzeRange(state: AppState, start: Date, end: Date) {
   }
 }
 
+function lockedReply(locked: PlannedVacation): ChatResponse {
+  const label = describeDateRange(parseISO(locked.startDate), parseISO(locked.endDate))
+  return {
+    text: `Those dates overlap your **locked** time off (**${label}**), which can't be changed. Unlock it first if you want to change it.`,
+  }
+}
+
 export function processChat(input: string, state: AppState): ChatResponse {
   const lower = input
     .toLowerCase()
@@ -608,9 +638,16 @@ export function processChat(input: string, state: AppState): ChatResponse {
     .trim()
   const today = parseISO(getNowInZone(state.profile.timezone || 'America/New_York').isoDate)
   const hoursPerDay = state.policy.hoursPerWorkDay
-  const isYearEndQuestion = /\b(year.?end|dec(ember)?\s+31|end\s+of\s+(the\s+)?year|eoy)\b/.test(
-    lower,
-  )
+  // Naming a specific date ("Dec 21-23", "4/15") makes it a question about
+  // those dates, not about the balance or sick days in general.
+  const namesDate = hasExplicitDate(lower, today)
+  // "Dec 31" alone is a year-end question; "take December 31 off" is a date.
+  const isYearEndQuestion =
+    /\b(year.?end|end\s+of\s+(the\s+)?year|eoy)\b/.test(lower) ||
+    (/\bdec(ember)?\s+31\b/.test(lower) &&
+      !/\b(off|take|book|plan|schedule|leave|vacation|pto)\b/.test(lower))
+  // Sick leave on specific dates is planned from the sick pool.
+  const hourSource: PlannedVacation['hourSource'] = /\bsick\b/.test(lower) ? 'sick' : 'any'
 
   // --- Greetings ---
   if (/^(hi|hello|hey|yo|sup|good\s+(morning|afternoon|evening))\b/.test(lower)) {
@@ -632,7 +669,8 @@ export function processChat(input: string, state: AppState): ChatResponse {
     const range = extractDateRange(lower, today)
     if (range) {
       const label = describeDateRange(range.start, range.end)
-      const a = analyzeRange(state, range.start, range.end)
+      const a = analyzeRange(state, range.start, range.end, hourSource)
+      if (a.locked) return lockedReply(a.locked)
       let text = `**Details for ${label}:**\n\n- **${a.workDays} work day${a.workDays !== 1 ? 's' : ''}**, ${fmt(a.needed)} hrs needed\n- Projected balance on ${format(range.start, 'MMM d')}: **${fmt(a.projection.totalAvailable)} hrs**\n- After time off: **${fmt(a.remaining)} hrs** remaining`
       if (a.projection.vacationBalance > 0)
         text += `\n\nBreakdown: ${fmt(a.projection.vacationBalance)} vacation + ${fmt(a.projection.sickBalance)} sick + ${fmt(a.projection.bankBalance)} bank`
@@ -659,7 +697,8 @@ export function processChat(input: string, state: AppState): ChatResponse {
     ) &&
     !/\bafford\b/.test(lower) &&
     !/\bsick\b/.test(lower) &&
-    !isYearEndQuestion
+    !isYearEndQuestion &&
+    !namesDate
   ) {
     const summary = getBalanceSummary(state)
     const hireDate = parseISO(state.profile.hireDate)
@@ -672,7 +711,11 @@ export function processChat(input: string, state: AppState): ChatResponse {
   }
 
   // --- Sick days ---
-  if (/\bsick\b/.test(lower)) {
+  // With specific dates it's a plan for those dates (from the sick pool),
+  // handled with the other dated questions below.
+  const isSickForfeitQuestion =
+    /\b(lose|losing|forfeit|carry.?over|expire|roll\s*over|use\s+it\s+or\s+lose)\b/.test(lower)
+  if (/\bsick\b/.test(lower) && (!namesDate || isSickForfeitQuestion)) {
     // Forfeiture / carry-over question — "will I lose sick hours?"
     if (
       /\b(lose|losing|forfeit|carry.?over|expire|roll\s*over|use\s+it\s+or\s+lose)\b/.test(lower)
@@ -740,26 +783,39 @@ export function processChat(input: string, state: AppState): ChatResponse {
 
   // --- For everything else: try to extract dates first, then decide intent ---
   const range = extractDateRange(lower, today)
+  // "How many hours do I need for …" is a question even though it says "need".
+  const isHowMany = /\bhow\s+(many|much)\b/.test(lower)
   const isQuestion =
+    isHowMany ||
     /\b(can\s+i|afford|enough|do\s+i\s+have|is\s+it\s+possible|able\s+to|will\s+i|would\s+i|could\s+i|should\s+i)\b/.test(
       lower,
     )
   const isRequest =
-    /\b(take\s+off|plan|schedule|book|i\s+want|i.?d\s+like|need|request|time\s+off|want\s+to|day\s+off|put\s+in|submit|use|block\s+off)\b/.test(
+    !isHowMany &&
+    (/\b(take\s+off|plan|schedule|book|i\s+want|i.?d\s+like|need|request|time\s+off|want\s+to|day\s+off|put\s+in|submit|use|block\s+off)\b/.test(
       lower,
-    ) || /\bthe\s+day\b/.test(lower)
+    ) ||
+      /\bthe\s+day\b/.test(lower))
 
   if (range) {
     const label = describeDateRange(range.start, range.end)
-    const a = analyzeRange(state, range.start, range.end)
+    const a = analyzeRange(state, range.start, range.end, hourSource)
+    if (a.locked) return lockedReply(a.locked)
     const action = {
       type: 'plan_vacation' as const,
       startDate: format(range.start, 'yyyy-MM-dd'),
       endDate: format(range.end, 'yyyy-MM-dd'),
+      ...(hourSource !== 'any' ? { hourSource } : {}),
     }
-    const rolledNotice = range.rolledForward
-      ? `_Interpreting this as **${label}** (next year — that date already passed this year)._\n\n`
-      : ''
+    const rolledNotice =
+      (range.rolledForward
+        ? `_Interpreting this as **${label}** (next year — that date already passed this year)._\n\n`
+        : '') +
+      (a.mergesWith.length > 0
+        ? `_Overlaps time off you already planned (${a.mergesWith
+            .map((v) => describeDateRange(parseISO(v.startDate), parseISO(v.endDate)))
+            .join(', ')}); adding merges them, and only the new hours are counted._\n\n`
+        : '')
 
     if (a.allHolidayOrWeekend) {
       return {
