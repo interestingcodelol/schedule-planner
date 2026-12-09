@@ -55,4 +55,14 @@ describe('payouts dated today settle after the day', () => {
     expect(validateImportedState(s)).toBe(false)
     expect(validateImportedState(state({ payoutsSettledThrough: '2026-06-13' }))).toBe(true)
   })
+
+  // Setup, demo data and manual edits write the marker as yesterday.
+  it('balances typed on payout day still get that payout', () => {
+    vi.setSystemTime(now('2026-06-16'))
+    const typed = state({ lastSyncDate: '2026-06-16', lastPaydayDate: '2026-06-16', payoutsSettledThrough: '2026-06-15' })
+    expect(format(getNextBankPayout(typed).payoutDate!, 'yyyy-MM-dd')).toBe('2026-06-16')
+    vi.setSystemTime(now('2026-06-17'))
+    expect(catchUpState(typed).state.profile.currentBankHours).toBe(0)
+  })
 })
+

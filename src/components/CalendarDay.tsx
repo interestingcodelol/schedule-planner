@@ -159,11 +159,15 @@ export function CalendarDay({ date, currentMonth, onDayClick }: Props) {
     })
     if (!isPayoutDay) return null
     const isoDate = format(date, 'yyyy-MM-dd')
-    const evt = projection?.events.find(
+    // A payout dated today is still pending (it settles after today's PTO),
+    // and a projection to today is just the current balance, so look one
+    // day further for it.
+    const source = isToday ? projectBalance(state, addDays(date, 1)) : projection
+    const evt = source?.events.find(
       (e) => e.type === 'carryover_adjustment' && e.date === isoDate,
     )
     return { amount: evt ? Math.abs(evt.delta) : 0 }
-  }, [state, date, projection])
+  }, [state, date, projection, isToday])
 
   const isLoggedPast = plannedVacation?.kind === 'logged_past'
   // Emoji/style reflect the pool the time off came from, NOT whether catch-up

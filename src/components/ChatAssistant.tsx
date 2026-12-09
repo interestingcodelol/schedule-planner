@@ -139,6 +139,7 @@ export function ChatAssistant({ onClose }: { onClose: () => void }) {
       hourSource: msg.action.hourSource ?? 'any',
       note: msg.action.note,
       locked: false,
+      ...(msg.action.hoursPerDay !== undefined ? { hoursPerDay: msg.action.hoursPerDay } : {}),
     }
     // Time off locked since the reply was given would refuse the add; say so
     // here instead of marking the message added.

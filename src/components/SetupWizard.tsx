@@ -1,5 +1,5 @@
 import { useRef, useState } from 'react'
-import { format, isBefore, differenceInDays, parseISO, startOfDay } from 'date-fns'
+import { addDays, format, isBefore, differenceInDays, parseISO, startOfDay } from 'date-fns'
 import { Calendar, Sparkles, ArrowRight, ArrowLeft, Upload, ClipboardPaste, FileJson } from 'lucide-react'
 import type { AppState } from '../lib/types'
 import { defaultPolicy } from '../lib/defaultPolicy'
@@ -122,6 +122,9 @@ export function SetupWizard({ onComplete, onRestore }: Props) {
         // now — don't let the first catch-up re-apply paydays/grants from
         // before this moment.
         lastSyncDate: format(new Date(), 'yyyy-MM-dd'),
+        // A payout dated today still runs after today (payouts follow the
+        // day's PTO); the balances typed are from before it.
+        payoutsSettledThrough: format(addDays(new Date(), -1), 'yyyy-MM-dd'),
       },
       policy: { ...defaultPolicy },
       plannedVacations: [],
@@ -250,7 +253,7 @@ export function SetupWizard({ onComplete, onRestore }: Props) {
                     step="0.01"
                     min="0"
                     id="setup-vacation"
-                  value={vacationHours}
+                    value={vacationHours}
                     onChange={(e) => setVacationHours(e.target.value)}
                     placeholder="47.30"
                     title="Your current vacation hour balance"
@@ -269,7 +272,7 @@ export function SetupWizard({ onComplete, onRestore }: Props) {
                     step="0.01"
                     min="0"
                     id="setup-sick"
-                  value={sickHours}
+                    value={sickHours}
                     onChange={(e) => setSickHours(e.target.value)}
                     placeholder="40"
                     title="Your current sick hour balance"
@@ -293,7 +296,7 @@ export function SetupWizard({ onComplete, onRestore }: Props) {
                     step="0.01"
                     min="0"
                     id="setup-bank"
-                  value={bankHours}
+                    value={bankHours}
                     onChange={(e) => setBankHours(e.target.value)}
                     placeholder="0"
                     title="Extra hours worked that can be used as PTO — leave blank if none"

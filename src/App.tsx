@@ -20,7 +20,7 @@ import { applyDebit, applyRefund, applyBreakdownRefund } from './lib/balances'
 import { unbookPlannedEntry, unbookPlannedDates, preparePlannedEdit } from './lib/plannedLedger'
 import { planAddition } from './lib/plannedMerge'
 import { bankPayoutDates, countWorkDays, payoutsSettledThrough } from './lib/projection'
-import { format, parseISO } from 'date-fns'
+import { addDays, format, parseISO } from 'date-fns'
 import { showMoveNoticeOnce } from './migration/moveNotice'
 
 const CATCH_UP_HISTORY_LIMIT = 50
@@ -291,6 +291,13 @@ export default function App() {
           const prevSync = prev.state.profile.lastSyncDate
           nextProfile.lastSyncDate =
             prevSync && prevSync > zonedToday ? prevSync : zonedToday
+          // Typed balances are as of now, before a payout dated today runs
+          // (payouts follow the day's PTO), so leave today's payout pending.
+          // Payouts are self-limiting (excess over cap, zero the bank), so a
+          // balance typed after the payout is unaffected.
+          if (payoutsSettledThrough(nextProfile) === zonedToday) {
+            nextProfile.payoutsSettledThrough = format(addDays(parseISO(zonedToday), -1), 'yyyy-MM-dd')
+          }
         }
         return keepIfLoadable(prev, { ...prev.state, profile: nextProfile })
       })

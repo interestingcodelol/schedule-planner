@@ -42,6 +42,10 @@ describe('setup wizard', () => {
     fireEvent.click(screen.getByRole('button', { name: /Open Schedule Planner/ }))
     expect(onComplete).toHaveBeenCalledTimes(1)
     expect((onComplete.mock.calls[0][0] as AppState).version).toBe(CURRENT_VERSION)
+    // A payout dated today still runs after today's typed balances.
+    expect((onComplete.mock.calls[0][0] as AppState).profile.payoutsSettledThrough).toBe(
+      format(subDays(new Date(), 1), 'yyyy-MM-dd'),
+    )
   })
 
   it('notes a sick balance above the default cap without blocking it', () => {

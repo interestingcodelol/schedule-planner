@@ -133,4 +133,53 @@ describe('chat answers dated questions about those dates', () => {
     expect(range('2/29')).toBe('2028-02-29..2028-02-29')
     expect(range('feb 30')).toMatch(/^no action/)
   })
+
+  it('a balance question on a date gives the forecast, not a plan', () => {
+    on('2026-12-09')
+    for (const q of ["what's my balance on dec 15?", 'balance on 12/15', 'how many hours will I have on jan 15?', 'remaining balance december 20']) {
+      const r = ask(q)
+      expect(r.action, q).toBeUndefined()
+      expect(r.text, q).toMatch(/Projected balance on/)
+    }
+    const sick = ask('how many sick hours will I have on jan 1?')
+    expect(sick.action).toBeUndefined()
+    expect(sick.text).toMatch(/sick balance on Jan 1, 2027/)
+  })
+
+  it('a sick-pool answer quotes the sick pool, not every pool', () => {
+    on('2026-12-09')
+    const s = makeState()
+    s.profile.currentSickHours = 4
+    const r = ask('do I have enough sick hours for 12/15?', s)
+    expect(r.text).toMatch(/only have \*\*4 hrs\*\*/)
+    expect(r.text).toMatch(/4 hrs short/)
+  })
+
+  it('available, needed and remaining add up when the request merges', () => {
+    on('2026-12-09')
+    const s = makeState()
+    s.plannedVacations = [
+      { id: 'p', startDate: '2026-12-22', endDate: '2026-12-23', hourSource: 'any', locked: false },
+    ]
+    const text = ask('can I take dec 21-23 off?', s).text
+    const [, available, left] = text.match(/\*\*([\d.]+) hrs\*\* available, leaving \*\*([\d.]+) hrs\*\*/)!
+    expect(Number(available) - 8).toBeCloseTo(Number(left), 2)
+  })
+
+  it('half days and hour ranges are understood, not read as dates', () => {
+    on('2026-12-09')
+    const half = ask('plan 1/2 day dec 18')
+    expect(half.action).toMatchObject({ startDate: '2026-12-18', endDate: '2026-12-18', hoursPerDay: 4 })
+    expect(half.text).toMatch(/\*\*4 hrs\*\* needed/)
+    expect(ask('can I take 1/2 day friday?').action).toMatchObject({ startDate: '2026-12-11', hoursPerDay: 4 })
+    expect(range('9-5 on 12/18')).toBe('2026-12-18..2026-12-18')
+    expect(ask('take 3 hours off friday').action).toMatchObject({ hoursPerDay: 3 })
+    expect(ask('book dec 21 for 23 hours').action?.hoursPerDay).toBeUndefined()
+  })
+
+  it('"how many hours do I need" answers plainly, without "Yes."', () => {
+    on('2026-12-09')
+    expect(ask('How many hours do I need for Dec 21-23?').text).not.toMatch(/Yes\./)
+  })
 })
+

@@ -17,6 +17,7 @@ export function generateDemoState(): AppState {
       currentBankHours: 4.75,
       lastPaydayDate: format(lastFriday, 'yyyy-MM-dd'),
       lastSyncDate: format(today, 'yyyy-MM-dd'),
+      payoutsSettledThrough: format(addDays(today, -1), 'yyyy-MM-dd'),
       timezone: (() => {
         try {
           return Intl.DateTimeFormat().resolvedOptions().timeZone || 'America/New_York'
