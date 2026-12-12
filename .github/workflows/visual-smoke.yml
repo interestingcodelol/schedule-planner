@@ -3,6 +3,10 @@ on:
   pull_request:
 permissions:
   contents: read
+# A newer push to the same pull request supersedes the older smoke run.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
 jobs:
   chromium:
     runs-on: ubuntu-latest
