@@ -190,7 +190,7 @@ export default function App() {
   const [hydration, setHydration] = useState<Hydration>(instant ? 'syncing' : 'loading')
   const [hydrationAttempt, setHydrationAttempt] = useState(0)
   const [hydrationError, setHydrationError] = useState('')
-  // Unsaved changes neither store would take; offered as a download.
+  // Keep a downloadable copy until recovery is confirmed, even across retries.
   const [unsavedDownload, setUnsavedDownload] = useState<AppState | null>(null)
   const lastPersistedRef = useRef<AppState | null>(null)
   // The state the planner opened with (or last took from another tab). While
@@ -216,11 +216,14 @@ export default function App() {
     const unsaved = unsavedRef.current
     if (!unsaved) return
     unsavedRef.current = null
-    void keepUnsavedForRecovery(unsaved).then((kept) => {
-      if (kept) return
-      setUnsavedDownload(unsaved)
+    setUnsavedDownload(unsaved)
+    void withTimeout(keepUnsavedForRecovery(unsaved)).catch(() => false).then((kept) => {
+      if (kept) {
+        setUnsavedDownload((copy) => copy === unsaved ? null : copy)
+        return
+      }
       showToast({
-        message: 'Browser storage is full, so recent changes could not be kept. Download them before closing this page.',
+        message: 'We couldn’t confirm that your changes were saved. Download them before closing this page.',
         duration: 60_000,
         action: { label: 'Download changes', onClick: () => downloadPlanner(unsaved, 'unsaved-changes') },
       })
@@ -876,6 +879,14 @@ export default function App() {
     [],
   )
 
+  const recovery = unsavedDownload && (
+    <div className="rounded-lg bg-slate-900 p-3 text-sm text-slate-100" role="status">
+      Recent edits may be missing from your saved planner.{' '}
+      <button className="min-h-11 font-medium underline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-cyan-300"
+        onClick={() => downloadPlanner(unsavedDownload, 'unsaved-changes')}>Download unsaved changes</button>
+    </div>
+  )
+
   // Do not offer setup or editable stale data until both persistent stores
   // have been checked. A failed read must never look like a new account.
   if (hydration === 'loading' || hydration === 'error') {
@@ -889,7 +900,7 @@ export default function App() {
           <p className="mt-3 text-sm leading-relaxed text-slate-300">
             {hydration === 'loading' ? 'Checking both saved copies before opening your planner.' : `We couldn’t safely open your saved data. Your existing records have been left in place. ${hydrationError}`}
           </p>
-          {hydration === 'error' && unsavedDownload && <button className="mt-5 mr-3 rounded-lg border border-slate-600 px-4 py-2 font-medium focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-cyan-300" onClick={() => downloadPlanner(unsavedDownload, 'unsaved-changes')}>Download unsaved changes</button>}
+          {recovery}
           {hydration === 'error' && <button className="mt-5 rounded-lg bg-cyan-700 px-4 py-2 font-medium focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-cyan-300" onClick={() => { setAppData({ state: null, isDemo: false }); setHydration('loading'); setHydrationAttempt(n => n + 1) }}>Try again</button>}
         </section>
       </main>
@@ -897,7 +908,7 @@ export default function App() {
   }
 
   if (!state) {
-    return <SetupWizard onComplete={handleSetupComplete} onRestore={handleWelcomeRestore} />
+    return <>{recovery}<SetupWizard onComplete={handleSetupComplete} onRestore={handleWelcomeRestore} /></>
   }
 
   return (
@@ -924,6 +935,7 @@ export default function App() {
     >
       <div className="min-h-screen flex flex-col">
         <UpdateBanner />
+        {recovery}
         <Dashboard />
       </div>
     </AppContext.Provider>

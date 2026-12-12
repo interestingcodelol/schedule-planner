@@ -272,6 +272,9 @@ export async function reconcileInstantSnapshot(openedRaw: string): Promise<Insta
     } catch {
       throw new StorageRecoveryError('An unreadable saved copy could not be preserved. Free browser storage, then retry; your original data is unchanged.')
     }
+    // Preservation yields to other tabs. Do not release the save hold on a
+    // stale decision while a storage event for a new save or reset is queued.
+    if (readLocalForHydration(STORAGE_KEY) !== localRaw) return { kind: 'recheck' }
   }
   if (idbState && (idbState.savedAt ?? 0) > (localState.savedAt ?? 0)) {
     return { kind: 'newer', state: idbState }

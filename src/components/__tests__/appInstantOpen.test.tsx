@@ -301,6 +301,22 @@ describe('instant open', () => {
     expect(storage.keepUnsaved).toHaveBeenCalledTimes(1)
   })
 
+  it('offers edits immediately if local recovery is full and the database never responds', async () => {
+    storage.instant.mockReturnValue(snapshot(fixture(100, 'Local copy')))
+    storage.keepUnsaved.mockReturnValue(new Promise<boolean>(() => {}))
+    render(<App />)
+    fireEvent.click(screen.getByRole('button', { name: 'edit' }))
+    await act(async () => { vi.advanceTimersByTime(6000) })
+    expect(screen.getByRole('button', { name: 'Download unsaved changes' })).toBeInTheDocument()
+    await act(async () => { vi.advanceTimersByTime(6000) })
+    expect(screen.getByRole('button', { name: 'Download unsaved changes' })).toBeInTheDocument()
+    expect(storage.save).not.toHaveBeenCalled()
+    storage.load.mockResolvedValue(fixture(100, 'Local copy'))
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Try again' })) })
+    expect(name()).toBe('Local copy')
+    expect(screen.getByRole('button', { name: 'Download unsaved changes' })).toBeInTheDocument()
+  })
+
   it('offers unsaved edits as a download when neither store will keep them', async () => {
     storage.instant.mockReturnValue(snapshot(fixture(100, 'Local copy')))
     storage.keepUnsaved.mockResolvedValue(false)

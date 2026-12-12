@@ -571,6 +571,49 @@ describe('background reconcile after an instant open', () => {
     expect(idbRecoveryValues).toEqual([broken])
   })
 
+  it('rechecks both stores if another tab saves while a damaged record is being preserved', async () => {
+    putLocal(100, 10)
+    const broken = { ...makeState(200), policy: {} } as AppState
+    idbValue = broken
+    const openedRaw = opened()
+    vi.mocked(preserveStateForRecoveryInIdb).mockImplementationOnce(async (raw) => {
+      idbRecoveryValues.push(raw)
+      // The browser has not delivered the other tab's storage event yet.
+      putLocal(300, 30)
+      putIdb(300, 30)
+    })
+    expect(await reconcileInstantSnapshot(openedRaw)).toEqual({ kind: 'recheck' })
+    expect(idbRecoveryValues).toEqual([broken])
+    expect(saveStateToIdb).not.toHaveBeenCalled()
+    expect((await loadStateAsync())?.profile.currentVacationHours).toBe(30)
+    expect(loadState()?.profile.currentVacationHours).toBe(30)
+  })
+
+  it.each(['reset', 'upgrade'])('does not undo a concurrent %s during recovery', async (change) => {
+    putLocal(100, 10)
+    idbValue = { ...makeState(200), policy: {} } as AppState
+    const openedRaw = opened()
+    const future = { ...makeState(400), version: CURRENT_VERSION + 1 } as AppState
+    vi.mocked(preserveStateForRecoveryInIdb).mockImplementationOnce(async () => {
+      if (change === 'reset') {
+        localStorage.removeItem(STORAGE_KEY)
+        idbValue = null
+      } else {
+        localStorage.setItem(STORAGE_KEY, JSON.stringify(future))
+        idbValue = future
+      }
+    })
+    expect(await reconcileInstantSnapshot(openedRaw)).toEqual({ kind: 'recheck' })
+    if (change === 'reset') {
+      expect(await loadStateAsync()).toBeNull()
+      expect(localStorage.getItem(STORAGE_KEY)).toBeNull()
+    } else {
+      await expect(loadStateAsync()).rejects.toThrow(/newer Schedule Planner version/)
+      expect(localStorage.getItem(STORAGE_KEY)).toBe(JSON.stringify(future))
+    }
+    expect(saveStateToIdb).not.toHaveBeenCalled()
+  })
+
   it('fails safely when an unreadable IndexedDB record cannot be preserved', async () => {
     putLocal(500, 1)
     idbValue = { ...makeState(900), policy: {} } as AppState
