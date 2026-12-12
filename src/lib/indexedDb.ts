@@ -78,18 +78,29 @@ async function readRecord<T>(key: string): Promise<T | null> {
   }
 }
 
-export async function saveStateToIdb(state: AppState): Promise<void> {
+export async function saveStateToIdb(state: AppState, signal?: AbortSignal): Promise<void> {
   try {
     const db = await openDb()
-    return new Promise((resolve) => {
-      const tx = db.transaction(STORE_NAME, 'readwrite')
-      const store = tx.objectStore(STORE_NAME)
-      store.put(state, STATE_KEY)
-      store.put(true, IDB_MIGRATION_KEY)
-      tx.oncomplete = () => resolve()
-      tx.onerror = () => resolve()
-      tx.onabort = () => resolve()
-    })
+    try {
+      if (signal?.aborted) return
+      await new Promise<void>((resolve) => {
+        const tx = db.transaction(STORE_NAME, 'readwrite')
+        const cancel = () => {
+          try { tx.abort() } catch { /* Commit already completed. */ }
+        }
+        const finish = () => {
+          signal?.removeEventListener('abort', cancel)
+          resolve()
+        }
+        const store = tx.objectStore(STORE_NAME)
+        store.put(state, STATE_KEY)
+        store.put(true, IDB_MIGRATION_KEY)
+        signal?.addEventListener('abort', cancel, { once: true })
+        tx.oncomplete = tx.onerror = tx.onabort = finish
+      })
+    } finally {
+      db.close()
+    }
   } catch {
     // Silently fail — localStorage is the fallback
   }
