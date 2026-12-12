@@ -1,4 +1,4 @@
-import { useState, useEffect, useCallback, useMemo } from 'react'
+import { useState, useEffect, useCallback, useMemo, useRef } from 'react'
 import { X, ArrowRight, ArrowLeft } from 'lucide-react'
 import { useAppState } from '../context'
 
@@ -129,10 +129,33 @@ export function GuidedTour() {
     }
   }, [updatePosition, active])
 
-  const dismiss = () => {
+  const dismiss = useCallback(() => {
     setShowTour(false)
     setCurrentStep(0)
-  }
+  }, [setShowTour])
+
+  // Keyboard: Escape closes the tour, focus moves into the step card, and
+  // returns to where it was when the tour ends.
+  const dialogRef = useRef<HTMLDivElement>(null)
+  const dismissRef = useRef(dismiss)
+  useEffect(() => {
+    dismissRef.current = dismiss
+  }, [dismiss])
+  useEffect(() => {
+    if (!active) return
+    const opener = document.activeElement instanceof HTMLElement ? document.activeElement : null
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') dismissRef.current()
+    }
+    document.addEventListener('keydown', onKey)
+    return () => {
+      document.removeEventListener('keydown', onKey)
+      if (opener?.isConnected) opener.focus()
+    }
+  }, [active])
+  useEffect(() => {
+    if (active) dialogRef.current?.focus()
+  }, [active, currentStep])
 
   const next = () => {
     if (currentStep < steps.length - 1) {
@@ -200,7 +223,7 @@ export function GuidedTour() {
       )}
 
       <div
-        className="fixed z-50 rounded-2xl shadow-2xl p-6"
+        className="fixed z-50 rounded-2xl shadow-2xl p-6 outline-none"
         style={{
           top: tooltipPos.top,
           left: tooltipPos.left,
@@ -210,6 +233,8 @@ export function GuidedTour() {
           backdropFilter: 'blur(20px)',
           WebkitBackdropFilter: 'blur(20px)',
         }}
+        ref={dialogRef}
+        tabIndex={-1}
         role="dialog"
         aria-label={`Tour step ${currentStep + 1} of ${steps.length}`}
       >

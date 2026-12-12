@@ -87,9 +87,11 @@ describe('App balance lifecycle', () => {
    cleanup(); await mount()
    act(() => context.addVacation({...plan,id:'overlap',endDate:'2026-10-02',hoursPerDay:2}))
    expect(context.state.plannedVacations).toHaveLength(1)
-   expect(getEffectiveCurrentBalances(context.state).total).toBe(62.75)
+   // The merged plan keeps the larger (full) day, so today's 8h is refunded and
+   // re-derived exactly once: not doubled, and not shrunk to the 2h entry.
+   expect(getEffectiveCurrentBalances(context.state).total).toBe(56.75)
    cleanup(); await mount()
-   expect(getEffectiveCurrentBalances(context.state).total).toBe(62.75)
+   expect(getEffectiveCurrentBalances(context.state).total).toBe(56.75)
  })
 
  it('Undo of a partially booked plan re-applies the time off once', async () => {

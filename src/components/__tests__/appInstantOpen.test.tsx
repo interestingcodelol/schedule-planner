@@ -16,7 +16,8 @@ const storage = vi.hoisted(() => ({
   save: vi.fn(),
   subscribe: vi.fn(),
 }))
-vi.mock('../../lib/storage', () => ({
+vi.mock('../../lib/storage', async (importOriginal) => ({
+  validateImportedState: (await importOriginal<typeof import('../../lib/storage')>()).validateImportedState,
   CURRENT_VERSION: 2,
   loadInstantSnapshot: storage.instant,
   reconcileInstantSnapshot: storage.reconcile,
@@ -37,6 +38,7 @@ vi.mock('../Dashboard', () => ({
       <div>
         Restored dashboard <span data-testid="name">{state.profile.displayName}</span>
         <button onClick={() => updateProfile({ displayName: 'Edited here' })}>edit</button>
+        <button onClick={() => updateProfile({ hireDate: '' })}>clear hire date</button>
         <button onClick={() => importState(fixture(50, 'Imported backup'))}>import</button>
         <button onClick={() => resetToSetup()}>reset</button>
       </div>
@@ -110,6 +112,18 @@ describe('instant open', () => {
     expect(storage.save).not.toHaveBeenCalled()
     await act(async () => settle({ kind: 'keep' }))
     expect(savedNames()).toEqual(['Local copy'])
+  })
+
+  it('rejects an unloadable settings edit while the two saved copies are being compared', async () => {
+    storage.instant.mockReturnValue(snapshot(fixture(100, 'Local copy')))
+    render(<App />)
+    fireEvent.click(screen.getByRole('button', { name: 'clear hire date' }))
+    expect(storage.save).not.toHaveBeenCalled()
+    await act(async () => settle({ kind: 'newer', state: fixture(200, 'Newer IDB copy') }))
+    expect(name()).toBe('Newer IDB copy')
+    expect(storage.keepCopy).not.toHaveBeenCalled()
+    expect(savedNames()).toEqual(['Newer IDB copy'])
+    expect(storage.save.mock.calls[0][0].profile.hireDate).toBe('2023-01-01')
   })
 
   it('swaps to a strictly newer IndexedDB copy when nothing was changed meanwhile', async () => {

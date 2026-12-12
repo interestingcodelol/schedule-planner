@@ -1,5 +1,5 @@
 import { useRef, useState, useEffect } from 'react'
-import { format, parseISO } from 'date-fns'
+import { format, isValid, parseISO } from 'date-fns'
 import {
   X,
   Download,
@@ -14,6 +14,7 @@ import {
 } from 'lucide-react'
 import { useAppState } from '../context'
 import { PolicyEditor } from './PolicyEditor'
+import { NumberInput } from './NumberInput'
 import {
   exportState,
   parseImportedBackup,
@@ -27,6 +28,8 @@ import { COMMON_TIMEZONES } from '../lib/timeUtils'
 import { useFocusTrap } from '../lib/useFocusTrap'
 import { downloadIcal, DEFAULT_ICAL_OPTIONS, type IcalExportOptions } from '../lib/icalExport'
 import { showToast } from '../lib/toastBus'
+
+const isIsoDate = (v: string): boolean => /^\d{4}-\d{2}-\d{2}$/.test(v) && isValid(parseISO(v))
 
 type Props = {
   onClose: () => void
@@ -143,8 +146,9 @@ export function SettingsModal({ onClose }: Props) {
 
   const handleIcalExport = () => {
     try {
+      // Not a backup: a calendar file can't be restored, so it must not reset
+      // the backup reminder or the "Last backup" date.
       const filename = downloadIcal(state, icalOptions)
-      updateProfile({ lastExportDate: format(new Date(), 'yyyy-MM-dd') })
       showToast({ message: `Calendar snapshot exported (${filename})`, duration: 5000 })
     } catch (error) {
       showToast({
@@ -281,7 +285,10 @@ export function SettingsModal({ onClose }: Props) {
                 <input
                   type="date"
                   value={state.profile.hireDate}
-                  onChange={(e) => updateProfile({ hireDate: e.target.value })}
+                  onChange={(e) => {
+                    // A cleared field sends ''; keep the saved date instead.
+                    if (isIsoDate(e.target.value)) updateProfile({ hireDate: e.target.value })
+                  }}
                   max={format(new Date(), 'yyyy-MM-dd')}
                   className={inputClass}
                 />
@@ -296,14 +303,14 @@ export function SettingsModal({ onClose }: Props) {
                   <label className="block text-sm text-gray-500 dark:text-gray-400 mb-1.5 font-medium">
                     Vacation hrs
                   </label>
-                  <input
-                    type="number"
+                  <NumberInput
                     step="0.01"
                     min="0"
                     value={state.profile.currentVacationHours}
-                    onChange={(e) =>
-                      updateProfile({ currentVacationHours: Number(e.target.value) })
-                    }
+                    onValue={(hours) => {
+                      // Not below zero, the same rule as the setup wizard.
+                      if (hours >= 0) updateProfile({ currentVacationHours: hours })
+                    }}
                     className={inputClass}
                   />
                 </div>
@@ -311,14 +318,14 @@ export function SettingsModal({ onClose }: Props) {
                   <label className="block text-sm text-gray-500 dark:text-gray-400 mb-1.5 font-medium">
                     Sick hrs
                   </label>
-                  <input
-                    type="number"
+                  <NumberInput
                     step="0.01"
                     min="0"
                     value={state.profile.currentSickHours}
-                    onChange={(e) =>
-                      updateProfile({ currentSickHours: Number(e.target.value) })
-                    }
+                    onValue={(hours) => {
+                      // Not below zero, the same rule as the setup wizard.
+                      if (hours >= 0) updateProfile({ currentSickHours: hours })
+                    }}
                     className={inputClass}
                   />
                 </div>
@@ -326,14 +333,14 @@ export function SettingsModal({ onClose }: Props) {
                   <label className="block text-sm text-gray-500 dark:text-gray-400 mb-1.5 font-medium">
                     Bank hrs
                   </label>
-                  <input
-                    type="number"
+                  <NumberInput
                     step="0.01"
                     min="0"
                     value={state.profile.currentBankHours}
-                    onChange={(e) =>
-                      updateProfile({ currentBankHours: Number(e.target.value) })
-                    }
+                    onValue={(hours) => {
+                      // Not below zero, the same rule as the setup wizard.
+                      if (hours >= 0) updateProfile({ currentBankHours: hours })
+                    }}
                     className={inputClass}
                   />
                 </div>
@@ -345,7 +352,9 @@ export function SettingsModal({ onClose }: Props) {
                 <input
                   type="date"
                   value={state.profile.lastPaydayDate}
-                  onChange={(e) => updateProfile({ lastPaydayDate: e.target.value })}
+                  onChange={(e) => {
+                    if (isIsoDate(e.target.value)) updateProfile({ lastPaydayDate: e.target.value })
+                  }}
                   max={format(new Date(), 'yyyy-MM-dd')}
                   className={inputClass}
                 />

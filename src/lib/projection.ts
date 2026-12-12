@@ -23,6 +23,23 @@ import { getNowInZone } from './timeUtils'
 
 const DEFAULT_TZ = 'America/New_York'
 
+/** Last ISO date whose carry-over/bank payouts are already in the stored
+ *  balances (undefined only for unmigrated data, treated as settled). */
+export function payoutsSettledThrough(profile: AppState['profile']): string | undefined {
+  return profile.payoutsSettledThrough ?? profile.lastSyncDate
+}
+
+/** Is a payout dated `date` still ahead of the stored balances? Future dates
+ *  always are; one dated today is until catch-up settles it after the day,
+ *  because payouts run after that day's PTO (docs/balance-model.md). */
+export function isPayoutPending(state: AppState, date: Date, today: Date): boolean {
+  if (isAfter(date, today)) return true
+  const iso = format(date, 'yyyy-MM-dd')
+  if (iso !== format(today, 'yyyy-MM-dd')) return false
+  const settled = payoutsSettledThrough(state.profile)
+  return settled !== undefined && iso > settled
+}
+
 /** Round to 2 decimals at the API boundary. Accumulation stays full-precision;
  *  only the RETURNED numbers are rounded so the UI never shows a float tail
  *  like 71.53999999999999. */
@@ -44,6 +61,18 @@ function sameTier(a: AccrualTier, b: AccrualTier): boolean {
 function isoMidnight(year: number, month: number, day: number): Date {
   return new Date(year, month - 1, day)
 }
+
+/** A yearly policy date ("Feb 1", "Dec 31") in a given year, at local midnight.
+ *  The policy editor allows Feb 29, so in a non-leap year the day is clamped to
+ *  the month's last day (Feb 28) instead of rolling into March. Every yearly
+ *  anchor (carry-over payout, bank payout) goes through this so projection,
+ *  catch-up and calendar export agree on the date. */
+export function annualDate(year: number, month: number, day: number): Date {
+  const lastDay = new Date(year, month, 0).getDate()
+  return new Date(year, month - 1, Math.min(Math.max(1, day), lastDay))
+}
+
+const isValidDate = (d: Date): boolean => !Number.isNaN(d.getTime())
 
 function applyDeduction(
   hours: number,
@@ -370,6 +399,10 @@ export function computeAccrualTier(
       return tier
     }
   }
+  // Before the first tier starts (a hire date in the future gives negative
+  // years) the lowest tier applies, not the top one.
+  const lowest = policy.accrualTiers.reduce((a, b) => (b.minYears < a.minYears ? b : a))
+  if (yearsOfService < lowest.minYears) return lowest
   return policy.accrualTiers[policy.accrualTiers.length - 1]
 }
 
@@ -386,6 +419,20 @@ export function computeAccrualTier(
  * so projection's numeric output is unchanged.
  */
 export function accrualForPeriod(
+  policy: PolicyConfig,
+  hireDate: Date,
+  periodStart: Date,
+  payday: Date,
+): number {
+  // Each paycheck's accrual is credited in hundredths, as pay stubs show it.
+  // Stored balances are hundredths too, so rounding here (rather than the
+  // running total) keeps the forecast, a daily reconcile and a months-late
+  // one on exactly the same numbers. Rounding the total drifted up to
+  // 0.1 hrs a year depending on how often the app was opened.
+  return r2(rawAccrualForPeriod(policy, hireDate, periodStart, payday))
+}
+
+function rawAccrualForPeriod(
   policy: PolicyConfig,
   hireDate: Date,
   periodStart: Date,
@@ -458,6 +505,11 @@ export function firstPaydayOnOrAfter(
   anchor: Date,
 ): Date {
   const period = Math.max(1, periodDays)
+  // An invalid date compares false both ways, so the walks below would never
+  // end. Fail loudly instead of freezing the tab.
+  if (!isValidDate(lastPayday) || !isValidDate(anchor)) {
+    throw new RangeError('firstPaydayOnOrAfter: invalid date')
+  }
   let payday = startOfDay(lastPayday)
   // The anchor can sit BEFORE lastPayday (e.g. a Feb 1 carryover anchor with a
   // May lastPayday). A forward-only walk would never run and return lastPayday
@@ -489,7 +541,7 @@ export function bankPayoutDates(
   const out: Date[] = []
   for (let y = fromYear; y <= toYear; y++) {
     for (const anchor of [policy.bankHoursPayoutStart, policy.bankHoursPayoutEnd]) {
-      const trigger = isoMidnight(y, anchor.month, anchor.day)
+      const trigger = annualDate(y, anchor.month, anchor.day)
       const date =
         policy.bankHoursPayoutTiming === 'exact_date'
           ? trigger
@@ -513,7 +565,7 @@ export function getCarryoverPayoutDate(
   year: number,
 ): Date | null {
   if (state.policy.carryoverCapStrategy === 'unlimited') return null
-  const anchor = isoMidnight(
+  const anchor = annualDate(
     year,
     state.policy.carryoverPayoutDate.month,
     state.policy.carryoverPayoutDate.day,
@@ -635,10 +687,11 @@ export function getCarryoverOutlook(state: AppState): CarryoverOutlook {
   // year (may already be past) and next year, then take the earliest future one.
   const payoutDate =
     [
+      getCarryoverPayoutDate(state, today.getFullYear() - 1),
       getCarryoverPayoutDate(state, today.getFullYear()),
       getCarryoverPayoutDate(state, today.getFullYear() + 1),
     ]
-      .filter((d): d is Date => d !== null && isAfter(d, today))
+      .filter((d): d is Date => d !== null && isPayoutPending(state, d, today))
       .sort((a, b) => a.getTime() - b.getTime())[0] ?? null
 
   if (!payoutDate) {
@@ -649,17 +702,23 @@ export function getCarryoverOutlook(state: AppState): CarryoverOutlook {
       projectedVacationAtPayout: getEffectiveCurrentBalances(state).vacation,
     }
   }
-  const proj = projectBalance(state, payoutDate)
+  // A payout still pending today only shows in a projection that runs past
+  // today (a projection to today is the current balance).
+  const payoutToday = !isAfter(payoutDate, today)
+  const proj = projectBalance(state, payoutToday ? addDays(today, 1) : payoutDate)
   const event = proj.events.find(
     (e) =>
       e.type === 'carryover_adjustment' &&
       e.date === format(payoutDate, 'yyyy-MM-dd'),
   )
+  const projectedPayout = event ? Math.abs(event.delta) : 0
   return {
     cap: carryoverCapForDate(state, payoutDate),
     payoutDate,
-    projectedPayout: event ? Math.abs(event.delta) : 0,
-    projectedVacationAtPayout: proj.vacationBalance,
+    projectedPayout,
+    projectedVacationAtPayout: payoutToday
+      ? r2(getEffectiveCurrentBalances(state).vacation - projectedPayout)
+      : proj.vacationBalance,
   }
 }
 
@@ -727,11 +786,13 @@ export function getNextBankPayout(state: AppState): BankPayoutOutlook {
     lastPayday,
     today.getFullYear(),
     today.getFullYear() + 2,
-  ).filter((d) => isAfter(d, today))
+  ).filter((d) => isPayoutPending(state, d, today))
   const payoutDate = candidates.sort((a, b) => a.getTime() - b.getTime())[0] ?? null
   if (!payoutDate) return { payoutDate: null, projectedPayout: 0 }
   const iso = format(payoutDate, 'yyyy-MM-dd')
-  const event = projectBalance(state, payoutDate).events.find(
+  // A payout pending today needs a projection that runs past today.
+  const horizon = isAfter(payoutDate, today) ? payoutDate : addDays(today, 1)
+  const event = projectBalance(state, horizon).events.find(
     (e) => e.type === 'bank_payout' && e.date === iso,
   )
   return { payoutDate, projectedPayout: event ? r2(Math.abs(event.delta)) : 0 }
@@ -882,11 +943,13 @@ export function projectBalance(
     })
   }
 
-  for (let y = startYear; y <= endYear; y++) {
+  // Start a year early: a late-December anchor's first payday can fall in
+  // January of the next year (bank payouts do the same).
+  for (let y = startYear - 1; y <= endYear; y++) {
     // The policy date is an anchor ("Feb 1" by default); the actual event
     // fires on the first payday on or after that date so it lands on a real
     // pay cycle rather than a random calendar day.
-    const anchor = isoMidnight(
+    const anchor = annualDate(
       y,
       state.policy.carryoverPayoutDate.month,
       state.policy.carryoverPayoutDate.day,
@@ -896,7 +959,7 @@ export function projectBalance(
       state.policy.payPeriodLengthDays,
       anchor,
     )
-    if (isAfter(payoutDate, today) && !isAfter(payoutDate, target)) {
+    if (isPayoutPending(state, payoutDate, today) && !isAfter(payoutDate, target)) {
       pendingEvents.push({
         date: payoutDate,
         type: 'carryover_adjustment',
@@ -911,7 +974,7 @@ export function projectBalance(
   // banked as of that day. One extra year each side catches a payday that
   // rolls across a year boundary. Mirrors catchUp.ts exactly.
   for (const payoutDate of bankPayoutDates(state.policy, lastPayday, startYear - 1, endYear + 1)) {
-    if (!isAfter(payoutDate, today) || isAfter(payoutDate, target)) continue
+    if (!isPayoutPending(state, payoutDate, today) || isAfter(payoutDate, target)) continue
     pendingEvents.push({
       date: payoutDate,
       type: 'bank_payout',
@@ -951,11 +1014,17 @@ export function projectBalance(
       const carryoverCap = state.policy.sickLeaveCarryoverCap
       let forfeited = 0
       if (carryoverCap !== undefined && sickBalance > carryoverCap) {
-        forfeited = sickBalance - carryoverCap
-        sickBalance = carryoverCap
+        forfeited = r2(sickBalance - carryoverCap)
+        sickBalance -= forfeited
       }
       const grant = pe.process()
-      const newBalance = Math.min(sickBalance + grant, state.policy.sickLeaveMaxBalance)
+      // The grant tops up to the maximum but never lowers the balance (a
+      // carry-over cap above the maximum used to cut it here while catch-up
+      // kept it, so stored and projected sick hours disagreed).
+      const newBalance = Math.max(
+        sickBalance,
+        Math.min(sickBalance + grant, state.policy.sickLeaveMaxBalance),
+      )
       const actualGrant = newBalance - sickBalance
       if (actualGrant > 0 || forfeited > 0) {
         sickBalance = newBalance
@@ -989,7 +1058,7 @@ export function projectBalance(
           pe.date.getFullYear(),
           pe.date,
         )
-        const paidOut = vacationBalance - newYearAccr - cap
+        const paidOut = r2(vacationBalance - newYearAccr - cap)
         if (paidOut > 0) {
           totalCarryoverAdjustment += paidOut
           vacationBalance -= paidOut
@@ -1311,6 +1380,10 @@ export function getNextPayday(
   today: Date = startOfDay(new Date()),
 ): Date {
   const period = Math.max(1, periodDays)
+  // An invalid date never compares after today, so the walk would never end.
+  if (!isValidDate(lastPayday) || !isValidDate(today)) {
+    throw new RangeError('getNextPayday: invalid date')
+  }
   let next = addDays(lastPayday, period)
   while (!isAfter(next, today)) {
     next = addDays(next, period)

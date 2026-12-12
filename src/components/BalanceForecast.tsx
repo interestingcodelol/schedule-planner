@@ -1,6 +1,14 @@
 import { getNowInZone } from '../lib/timeUtils'
 import { useMemo, useState } from 'react'
-import { addDays, addMonths, differenceInCalendarDays, endOfMonth, endOfYear, format, parseISO, startOfDay } from 'date-fns'
+import {
+  addMonths,
+  differenceInCalendarDays,
+  endOfMonth,
+  endOfYear,
+  format,
+  parseISO,
+  startOfDay,
+} from 'date-fns'
 import { TrendingUp, AlertTriangle, HeartPulse } from 'lucide-react'
 import { useAppState } from '../context'
 import {
@@ -9,9 +17,10 @@ import {
   getSickOutlook,
   projectBalance,
 } from '../lib/projection'
+import { forecastSamples, forecastValueAt, type ForecastMode } from '../lib/forecastSamples'
 import { ForecastChart, type ThresholdLine } from './ForecastChart'
 
-type Mode = 'vacation' | 'sick'
+type Mode = ForecastMode
 
 const ACCENT: Record<Mode, string> = {
   vacation: '59, 130, 246', // blue-500
@@ -63,43 +72,13 @@ export function BalanceForecast() {
     return out
   }, [state.profile.hireDate, state.policy.accrualTiers, today, rangeEnd])
 
-  // Sample the active series weekly (plus today, year-end, and any anniversaries
-  // for vacation). Only the selected mode is projected, so toggling is cheap.
-  const samples = useMemo(() => {
-    const pick = (d: Date) =>
-      mode === 'vacation'
-        ? projectBalance(state, d).vacationBalance
-        : projectBalance(state, d).sickBalance
+  // Only the selected mode is projected, so toggling is cheap.
+  const samples = useMemo(
+    () => forecastSamples(state, mode, today, rangeEnd, mode === 'vacation' ? anniversaries : []),
+    [state, mode, today, rangeEnd, anniversaries],
+  )
 
-    const dates: Date[] = [today]
-    let cursor = addDays(today, 7)
-    while (cursor <= rangeEnd) {
-      dates.push(cursor)
-      cursor = addDays(cursor, 7)
-    }
-    dates.push(rangeEnd)
-    // Keep the Dec 31 point when the horizon runs past it, so the line shows
-    // the exact year-end balance before the Jan 1 changes.
-    if (rangeEnd > yearEnd) dates.push(yearEnd)
-    if (mode === 'vacation') dates.push(...anniversaries)
-
-    // Sort + dedup by ISO day.
-    const seen = new Set<string>()
-    const unique = dates
-      .sort((a, b) => a.getTime() - b.getTime())
-      .filter((d) => {
-        const iso = format(d, 'yyyy-MM-dd')
-        if (seen.has(iso)) return false
-        seen.add(iso)
-        return true
-      })
-    return unique.map((d) => ({ date: d, value: pick(d) }))
-  }, [state, mode, today, yearEnd, rangeEnd, anniversaries])
-
-  const valueAt = (d: Date) =>
-    mode === 'vacation'
-      ? projectBalance(state, d).vacationBalance
-      : projectBalance(state, d).sickBalance
+  const valueAt = (d: Date) => forecastValueAt(state, mode, d)
 
   const tooltipSecondary = (d: Date) => {
     const p = projectBalance(state, d)
@@ -155,9 +134,7 @@ export function BalanceForecast() {
       <div className="forecast-header px-4 pt-3 pb-2 flex items-center gap-3 flex-wrap shrink-0">
         <div className="flex items-center gap-1.5 min-w-0">
           <Icon className={`w-4 h-4 ${mode === 'vacation' ? 'text-blue-500' : 'text-rose-500'}`} />
-          <h3 className="text-base font-semibold truncate">
-            {title}
-          </h3>
+          <h3 className="text-base font-semibold truncate">{title}</h3>
         </div>
 
         {/* Vacation / Sick toggle — one card, two charts. */}
@@ -185,7 +162,9 @@ export function BalanceForecast() {
 
         <div className="ml-auto flex items-baseline gap-2 text-sm tabular-nums">
           <span className="font-bold text-gray-700 dark:text-gray-100">{fmtH(startVal)}</span>
-          <span className="text-gray-400 dark:text-gray-500 text-xs">→ {format(rangeEnd, 'MMM d')}</span>
+          <span className="text-gray-400 dark:text-gray-500 text-xs">
+            → {format(rangeEnd, 'MMM d')}
+          </span>
           <span className="font-bold text-gray-700 dark:text-gray-100">{fmtH(endVal)}</span>
           <span
             className={`text-sm font-bold inline-flex items-center gap-0.5 ${
@@ -230,7 +209,9 @@ export function BalanceForecast() {
               {/* Reconciling breakdown: year-end balance → cap → amount paid out.
                   Only the over-the-cap amount is paid; new-year accruals carry on. */}
               <span>
-                {payoutSettlesComingYearEnd ? 'Year-end' : `Carried over from ${today.getFullYear() - 1}`}{' '}
+                {payoutSettlesComingYearEnd
+                  ? 'Year-end'
+                  : `Carried over from ${today.getFullYear() - 1}`}{' '}
                 {payoutSettlesComingYearEnd && (
                   <span className="text-gray-700 dark:text-gray-200 font-semibold tabular-nums">
                     {fmtH(yearEndVacation)}

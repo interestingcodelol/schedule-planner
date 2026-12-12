@@ -1,10 +1,10 @@
 import { useRef, useState } from 'react'
-import { format, isBefore, differenceInDays, parseISO, startOfDay } from 'date-fns'
+import { addDays, format, isBefore, differenceInDays, parseISO, startOfDay } from 'date-fns'
 import { Calendar, Sparkles, ArrowRight, ArrowLeft, Upload, ClipboardPaste, FileJson } from 'lucide-react'
 import type { AppState } from '../lib/types'
 import { defaultPolicy } from '../lib/defaultPolicy'
 import { generateDemoState } from '../lib/demoData'
-import { parseImportedBackup } from '../lib/storage'
+import { parseImportedBackup, CURRENT_VERSION } from '../lib/storage'
 
 type Props = {
   onComplete: (state: AppState, isDemo: boolean) => void
@@ -122,13 +122,16 @@ export function SetupWizard({ onComplete, onRestore }: Props) {
         // now — don't let the first catch-up re-apply paydays/grants from
         // before this moment.
         lastSyncDate: format(new Date(), 'yyyy-MM-dd'),
+        // A payout dated today still runs after today (payouts follow the
+        // day's PTO); the balances typed are from before it.
+        payoutsSettledThrough: format(addDays(new Date(), -1), 'yyyy-MM-dd'),
       },
       policy: { ...defaultPolicy },
       plannedVacations: [],
       bankHoursLog: [],
       theme: 'dark',
       showTour: true,
-      version: 1,
+      version: CURRENT_VERSION,
     }
     document.documentElement.classList.add('dark')
     onComplete(state, false)
@@ -210,11 +213,12 @@ export function SetupWizard({ onComplete, onRestore }: Props) {
 
             <div className="space-y-4">
               <div>
-                <label className="block text-sm font-medium text-gray-300 mb-1">
+                <label htmlFor="setup-name" className="block text-sm font-medium text-gray-300 mb-1">
                   Display name <span className="text-gray-500">(optional)</span>
                 </label>
                 <input
                   type="text"
+                  id="setup-name"
                   value={displayName}
                   onChange={(e) => setDisplayName(e.target.value)}
                   placeholder="Your name"
@@ -223,11 +227,12 @@ export function SetupWizard({ onComplete, onRestore }: Props) {
               </div>
 
               <div>
-                <label className="block text-sm font-medium text-gray-300 mb-1">
+                <label htmlFor="setup-hire" className="block text-sm font-medium text-gray-300 mb-1">
                   Hire date <span className="text-red-400">*</span>
                 </label>
                 <input
                   type="date"
+                  id="setup-hire"
                   value={hireDate}
                   onChange={(e) => setHireDate(e.target.value)}
                   max={format(new Date(), 'yyyy-MM-dd')}
@@ -240,13 +245,14 @@ export function SetupWizard({ onComplete, onRestore }: Props) {
 
               <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
                 <div>
-                  <label className="block text-sm font-medium text-gray-300 mb-1">
+                  <label htmlFor="setup-vacation" className="block text-sm font-medium text-gray-300 mb-1">
                     Vacation <span className="text-red-400">*</span>
                   </label>
                   <input
                     type="number"
                     step="0.01"
                     min="0"
+                    id="setup-vacation"
                     value={vacationHours}
                     onChange={(e) => setVacationHours(e.target.value)}
                     placeholder="47.30"
@@ -258,13 +264,14 @@ export function SetupWizard({ onComplete, onRestore }: Props) {
                   )}
                 </div>
                 <div>
-                  <label className="block text-sm font-medium text-gray-300 mb-1">
+                  <label htmlFor="setup-sick" className="block text-sm font-medium text-gray-300 mb-1">
                     Sick
                   </label>
                   <input
                     type="number"
                     step="0.01"
                     min="0"
+                    id="setup-sick"
                     value={sickHours}
                     onChange={(e) => setSickHours(e.target.value)}
                     placeholder="40"
@@ -274,15 +281,21 @@ export function SetupWizard({ onComplete, onRestore }: Props) {
                   {errors.sickHours && (
                     <p className="text-red-400 text-sm mt-1">{errors.sickHours}</p>
                   )}
+                  {!errors.sickHours && Number(sickHours) > defaultPolicy.sickLeaveMaxBalance && (
+                    <p className="text-amber-400 text-xs mt-1">
+                      Above the default {defaultPolicy.sickLeaveMaxBalance}-hr cap. Your balance is kept; set your real cap in Settings → Policy.
+                    </p>
+                  )}
                 </div>
                 <div>
-                  <label className="block text-sm font-medium text-gray-300 mb-1">
+                  <label htmlFor="setup-bank" className="block text-sm font-medium text-gray-300 mb-1">
                     Bank
                   </label>
                   <input
                     type="number"
                     step="0.01"
                     min="0"
+                    id="setup-bank"
                     value={bankHours}
                     onChange={(e) => setBankHours(e.target.value)}
                     placeholder="0"
@@ -299,11 +312,12 @@ export function SetupWizard({ onComplete, onRestore }: Props) {
               </p>
 
               <div>
-                <label className="block text-sm font-medium text-gray-300 mb-1">
+                <label htmlFor="setup-payday" className="block text-sm font-medium text-gray-300 mb-1">
                   Last payday <span className="text-red-400">*</span>
                 </label>
                 <input
                   type="date"
+                  id="setup-payday"
                   value={lastPayday}
                   onChange={(e) => setLastPayday(e.target.value)}
                   max={format(new Date(), 'yyyy-MM-dd')}

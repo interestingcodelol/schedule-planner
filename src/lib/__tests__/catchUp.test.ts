@@ -58,11 +58,11 @@ describe('catchUpState', () => {
     const accruals = result.events.filter((e) => e.type === 'accrual')
     expect(accruals).toHaveLength(2)
     accruals.forEach((e) => {
-      // 2-5yr tier is 3.076 hrs/period.
-      expect(e.delta).toBeCloseTo(3.076, 2)
+      // 2-5yr tier is 3.076 hrs/period, credited in hundredths.
+      expect(e.delta).toBe(3.08)
     })
-    // Vacation: 40 + 2 * 3.076 = 46.152
-    expect(result.state.profile.currentVacationHours).toBeCloseTo(46.152, 2)
+    // Vacation: 40 + 2 * 3.08
+    expect(result.state.profile.currentVacationHours).toBe(46.16)
     expect(result.state.profile.lastSyncDate).toBe('2026-01-09')
     expect(result.state.profile.lastPaydayDate).toBe('2026-01-09')
   })
