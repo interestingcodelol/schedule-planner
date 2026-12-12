@@ -571,6 +571,24 @@ describe('background reconcile after an instant open', () => {
     expect(idbRecoveryValues).toEqual([broken])
   })
 
+  it.each(['instant', 'normal'])('retains a newer database-only save during %s recovery', async (path) => {
+    putLocal(100, 10)
+    const broken = { ...makeState(200), policy: {} } as AppState
+    idbValue = broken
+    vi.mocked(preserveStateForRecoveryInIdb).mockImplementationOnce(async (raw) => {
+      idbRecoveryValues.push(raw)
+      // Another tab's localStorage write hit quota. No storage event will arrive.
+      putIdb(300, 30)
+    })
+    if (path === 'instant') {
+      expect(await reconcileInstantSnapshot(opened())).toEqual({ kind: 'recheck' })
+    }
+    expect((await loadStateAsync())?.profile.currentVacationHours).toBe(30)
+    expect(idbValue?.profile.currentVacationHours).toBe(30)
+    expect(idbRecoveryValues).toEqual([broken])
+    expect(saveStateToIdb).not.toHaveBeenCalled()
+  })
+
   it('rechecks both stores if another tab saves while a damaged record is being preserved', async () => {
     putLocal(100, 10)
     const broken = { ...makeState(200), policy: {} } as AppState

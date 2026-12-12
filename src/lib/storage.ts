@@ -133,6 +133,20 @@ export async function loadStateAsync(): Promise<AppState | null> {
   }
 }
 
+// While a recovery copy is being written another tab may save to IndexedDB
+// alone (for example when localStorage is full). Read it again before the
+// synchronous local check, so changes in either store restart arbitration.
+async function preserveDamagedRecord(record: unknown): Promise<boolean> {
+  try {
+    await preserveStateForRecoveryInIdb(record)
+    const latest = await loadStateFromIdb()
+    if (latest === null || hasUnsupportedVersion(latest) || isPlausibleAppState(latest)) return false
+    return JSON.stringify(latest) === JSON.stringify(record)
+  } catch {
+    throw new StorageRecoveryError('An unreadable saved copy could not be preserved or verified. Free browser storage, then retry; your original data is unchanged.')
+  }
+}
+
 async function loadStateForHydration(): Promise<AppState | null> {
   const idbRaw = await loadStateFromIdb()
   const localRaw = readLocalForHydration(STORAGE_KEY)
@@ -147,8 +161,8 @@ async function loadStateForHydration(): Promise<AppState | null> {
   if (current) {
     if (localRaw !== null && !localState) preserveLocalForRecovery(localRaw)
     if (idbRaw !== null && !idbState) {
-      await preserveStateForRecoveryInIdb(idbRaw)
-      if (readLocalForHydration(STORAGE_KEY) !== localRaw) return loadStateAsync()
+      const unchanged = await preserveDamagedRecord(idbRaw)
+      if (!unchanged || readLocalForHydration(STORAGE_KEY) !== localRaw) return loadStateAsync()
     }
     if (current !== localState) writeLocalSnapshot(current)
     const selectedLocalRaw = readLocalForHydration(STORAGE_KEY)
@@ -267,14 +281,8 @@ export async function reconcileInstantSnapshot(openedRaw: string): Promise<Insta
   const idbState = idbRaw && isPlausibleAppState(idbRaw) ? idbRaw : null
   if (idbRaw !== null && !idbState) {
     // The next save replaces this record; keep its exact contents first.
-    try {
-      await preserveStateForRecoveryInIdb(idbRaw)
-    } catch {
-      throw new StorageRecoveryError('An unreadable saved copy could not be preserved. Free browser storage, then retry; your original data is unchanged.')
-    }
-    // Preservation yields to other tabs. Do not release the save hold on a
-    // stale decision while a storage event for a new save or reset is queued.
-    if (readLocalForHydration(STORAGE_KEY) !== localRaw) return { kind: 'recheck' }
+    const unchanged = await preserveDamagedRecord(idbRaw)
+    if (!unchanged || readLocalForHydration(STORAGE_KEY) !== localRaw) return { kind: 'recheck' }
   }
   if (idbState && (idbState.savedAt ?? 0) > (localState.savedAt ?? 0)) {
     return { kind: 'newer', state: idbState }
