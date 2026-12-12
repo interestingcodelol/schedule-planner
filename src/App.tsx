@@ -352,9 +352,11 @@ export default function App() {
   useEffect(() => {
     // The first attempt was already handled by the instant open.
     if (hydrationAttempt === 0 && instant) return
-    let active = true
-    loadStateAsync().then((loaded) => {
-      if (!active) return
+    // Retrying a stalled database must also have a deadline. Cancel the
+    // expired load itself so a late read cannot repair over a later retry.
+    const attempt = new AbortController()
+    withTimeout(loadStateAsync(attempt.signal)).then((loaded) => {
+      if (attempt.signal.aborted) return
       const restored = loaded ? reconcile(migrateState(loaded)) : null
       setAppData(prev => {
         // A different tab may have saved while the asynchronous mirror write
@@ -364,12 +366,13 @@ export default function App() {
       })
       setHydration('ready')
     }).catch((error: unknown) => {
-      if (active) {
+      if (!attempt.signal.aborted) {
+        attempt.abort()
         setHydrationError(error instanceof Error ? error.message : 'Please reopen this page after browser storage is available.')
         setHydration('error')
       }
     })
-    return () => { active = false }
+    return () => attempt.abort()
   }, [hydrationAttempt, instant])
 
   // Re-run catch-up if the tab stays open across a calendar-day boundary or

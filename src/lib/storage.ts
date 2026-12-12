@@ -124,9 +124,9 @@ export function clearState(): void {
 /** V2 stores arbitrate only with each other. V1 data is considered exactly
  * once, only while neither v2 store nor migration/reset marker exists. A stale
  * pre-ledger tab can keep writing v1 without overwriting or re-importing v2. */
-export async function loadStateAsync(): Promise<AppState | null> {
+export async function loadStateAsync(signal?: AbortSignal): Promise<AppState | null> {
   try {
-    return await loadStateForHydration()
+    return await loadStateForHydration(signal)
   } catch (error) {
     if (error instanceof StorageRecoveryError) throw error
     throw new StorageRecoveryError('The browser database could not be read. Close other Schedule Planner tabs, then retry loading your data.')
@@ -147,8 +147,11 @@ async function preserveDamagedRecord(record: unknown): Promise<boolean> {
   }
 }
 
-async function loadStateForHydration(): Promise<AppState | null> {
+// A retry can finish before the previous browser request answers. Recheck
+// cancellation after each asynchronous boundary before repairing either store.
+async function loadStateForHydration(signal?: AbortSignal): Promise<AppState | null> {
   const idbRaw = await loadStateFromIdb()
+  signal?.throwIfAborted()
   const localRaw = readLocalForHydration(STORAGE_KEY)
   // A newer app's schema is not a damaged copy to repair from an older one.
   // Preserve both stores until compatible code can interpret that snapshot.
@@ -162,14 +165,16 @@ async function loadStateForHydration(): Promise<AppState | null> {
     if (localRaw !== null && !localState) preserveLocalForRecovery(localRaw)
     if (idbRaw !== null && !idbState) {
       const unchanged = await preserveDamagedRecord(idbRaw)
-      if (!unchanged || readLocalForHydration(STORAGE_KEY) !== localRaw) return loadStateAsync()
+      signal?.throwIfAborted()
+      if (!unchanged || readLocalForHydration(STORAGE_KEY) !== localRaw) return loadStateAsync(signal)
     }
     if (current !== localState) writeLocalSnapshot(current)
     const selectedLocalRaw = readLocalForHydration(STORAGE_KEY)
     if (!idbState || current !== idbState &&
       (current.savedAt ?? 0) > (idbState.savedAt ?? 0)) {
-      await saveStateToIdb(current)
-      if (readLocalForHydration(STORAGE_KEY) !== selectedLocalRaw) return loadStateAsync()
+      await saveStateToIdb(current, signal)
+      signal?.throwIfAborted()
+      if (readLocalForHydration(STORAGE_KEY) !== selectedLocalRaw) return loadStateAsync(signal)
     }
     return current
   }
@@ -178,8 +183,10 @@ async function loadStateForHydration(): Promise<AppState | null> {
     throw new StorageRecoveryError('Saved data could not be read safely. Your stored copies have been kept for recovery.')
   }
   if (readLocalForHydration(MIGRATION_KEY) !== null || await hasV2MigrationInIdb()) return null
+  signal?.throwIfAborted()
 
   const legacyIdbRaw = await loadLegacyStateFromIdb()
+  signal?.throwIfAborted()
   const legacyLocalRaw = LEGACY_STORAGE_KEYS.map(readLocalForHydration)
   const legacyIdb = legacyIdbRaw && isPlausibleAppState(legacyIdbRaw) ? legacyIdbRaw : null
   const legacy = newest([
@@ -195,14 +202,16 @@ async function loadStateForHydration(): Promise<AppState | null> {
 
   // Another tab may have initialized v2 while the legacy IDB read was pending.
   const migratedWhileReading = await hasV2MigrationInIdb()
+  signal?.throwIfAborted()
   if (migratedWhileReading || readLocalForHydration(STORAGE_KEY) !== null ||
       readLocalForHydration(MIGRATION_KEY) !== null ||
-      LEGACY_STORAGE_KEYS.some((key, index) => readLocalForHydration(key) !== legacyLocalRaw[index])) return loadStateAsync()
+      LEGACY_STORAGE_KEYS.some((key, index) => readLocalForHydration(key) !== legacyLocalRaw[index])) return loadStateAsync(signal)
   const promoted = { ...legacy, version: CURRENT_VERSION }
   writeLocalSnapshot(promoted)
   const promotedLocalRaw = readLocalForHydration(STORAGE_KEY)
-  await saveStateToIdb(promoted)
-  if (readLocalForHydration(STORAGE_KEY) !== promotedLocalRaw) return loadStateAsync()
+  await saveStateToIdb(promoted, signal)
+  signal?.throwIfAborted()
+  if (readLocalForHydration(STORAGE_KEY) !== promotedLocalRaw) return loadStateAsync(signal)
   return promoted
 }
 

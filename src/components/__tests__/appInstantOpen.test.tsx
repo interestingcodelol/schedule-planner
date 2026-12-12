@@ -221,9 +221,10 @@ describe('instant open', () => {
     storage.instant.mockReturnValue(snapshot(fixture(100, 'Local copy')))
     render(<App />)
     act(() => fireEvent.click(screen.getByRole('button', { name: 'edit' })))
-    act(() => storage.subscribe.mock.calls[0][0](fixture(200, 'Other tab')))
+    await act(async () => { storage.subscribe.mock.calls[0][0](fixture(200, 'Other tab')) })
     expect(name()).toBe('Other tab')
     expect(storage.keepUnsaved.mock.calls.map(([s]) => (s as AppState).profile.displayName)).toEqual(['Edited here'])
+    expect(screen.queryByRole('button', { name: 'Download unsaved changes' })).not.toBeInTheDocument()
   })
 
   it('re-runs the blocking load when the local copy vanished during the check', async () => {
@@ -275,6 +276,33 @@ describe('instant open', () => {
     await act(async () => settle({ kind: 'newer', state: newer }))
     expect(storage.keepCopy).toHaveBeenCalledWith(newer)
     expect(savedNames()).toEqual(['Imported backup'])
+  })
+
+  it('a stalled retry times out, keeps edits downloadable and ignores late answers after another retry', async () => {
+    storage.instant.mockReturnValue(snapshot(fixture(100, 'Local copy')))
+    storage.keepUnsaved.mockResolvedValue(false)
+    let late!: (state: AppState) => void
+    storage.load.mockImplementationOnce(() => new Promise<AppState>(resolve => { late = resolve }))
+      .mockResolvedValueOnce(fixture(200, 'Recovered'))
+    render(<App />)
+    fireEvent.click(screen.getByRole('button', { name: 'edit' }))
+    await act(async () => { vi.advanceTimersByTime(6000) })
+    fireEvent.click(screen.getByRole('button', { name: 'Try again' }))
+    await act(async () => { vi.advanceTimersByTime(5999) })
+    expect(screen.getByText('Loading your saved planner')).toBeInTheDocument()
+    await act(async () => { vi.advanceTimersByTime(1) })
+    expect(storage.save).not.toHaveBeenCalled()
+    expect(screen.queryByText('New planner setup')).not.toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Download unsaved changes' })).toBeInTheDocument()
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Try again' })) })
+    expect(name()).toBe('Recovered')
+    await act(async () => {
+      late(fixture(900, 'Expired retry'))
+      settle({ kind: 'newer', state: fixture(1000, 'Expired instant read') })
+    })
+    expect(name()).toBe('Recovered')
+    expect(savedNames()).toEqual(['Recovered'])
+    expect(screen.getByRole('button', { name: 'Download unsaved changes' })).toBeInTheDocument()
   })
 
   it('a database that never answers fails safely after a timeout, keeping edits', async () => {

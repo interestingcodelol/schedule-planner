@@ -90,6 +90,38 @@ function putIdb(savedAt: number, marker: number): void {
   idbValue = s
 }
 
+describe('expired hydration attempts', () => {
+  it('does not replace the recovered planner when an expired database read answers late', async () => {
+    const controller = new AbortController()
+    let late!: (state: AppState) => void
+    vi.mocked(loadStateFromIdb).mockImplementationOnce(() => new Promise(resolve => { late = resolve }))
+    const expired = loadStateAsync(controller.signal)
+    controller.abort()
+    putLocal(100, 35)
+    putIdb(100, 35)
+    const recovered = await loadStateAsync()
+    expect(recovered?.profile.currentVacationHours).toBe(35)
+    const before = opened()
+    late(makeState(200))
+    await expect(expired).rejects.toBeInstanceOf(StorageRecoveryError)
+    expect(opened()).toBe(before)
+    expect(idbValue?.profile.currentVacationHours).toBe(35)
+  })
+
+  it('does not promote a legacy copy after the final migration check has expired', async () => {
+    const controller = new AbortController()
+    legacyIdbValue = makeState(100)
+    vi.mocked(hasV2MigrationInIdb).mockResolvedValueOnce(false).mockImplementationOnce(async () => {
+      controller.abort()
+      return false
+    })
+    await expect(loadStateAsync(controller.signal)).rejects.toBeInstanceOf(StorageRecoveryError)
+    expect(localStorage.getItem(STORAGE_KEY)).toBeNull()
+    expect(idbValue).toBeNull()
+    expect(idbMigrated).toBe(false)
+  })
+})
+
 describe('storage savedAt stamping', () => {
   beforeEach(() => {
     localStorage.clear()
