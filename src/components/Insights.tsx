@@ -1,5 +1,5 @@
 import { getNowInZone } from '../lib/timeUtils'
-import { useMemo } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import {
   addDays,
   addMonths,
@@ -270,6 +270,31 @@ export function Insights() {
     return pool.filter((x): x is Insight => x !== null).slice(0, 4)
   }, [state])
 
+  // On wide screens the tips sit on one row that scrolls sideways with no
+  // scrollbar. Fading whichever edge has more tips beyond it shows that the
+  // row continues, instead of a tip simply ending mid-word at the card edge.
+  const scrollerRef = useRef<HTMLDivElement>(null)
+  const [edges, setEdges] = useState({ before: false, after: false })
+  useEffect(() => {
+    const el = scrollerRef.current
+    if (!el) return
+    const update = () => {
+      const before = el.scrollLeft > 1
+      const after = el.scrollLeft + el.clientWidth < el.scrollWidth - 1
+      setEdges((prev) =>
+        prev.before === before && prev.after === after ? prev : { before, after },
+      )
+    }
+    update()
+    el.addEventListener('scroll', update, { passive: true })
+    const observer = typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(update)
+    observer?.observe(el)
+    return () => {
+      el.removeEventListener('scroll', update)
+      observer?.disconnect()
+    }
+  }, [insights])
+
   if (insights.length === 0) return null
 
   // Three on-brand semantic colors only: informational tips use the app's
@@ -299,9 +324,12 @@ export function Insights() {
        *  - lg+: a single row; if the tips don't all fit they scroll
        *    horizontally with the scrollbar hidden (never grows to two rows). */}
       <div
+        ref={scrollerRef}
         tabIndex={0}
         aria-label="Planning insight messages"
-        className="flex flex-wrap lg:flex-nowrap items-start lg:items-center gap-x-4 sm:gap-x-6 gap-y-1.5 lg:overflow-x-auto no-scrollbar flex-1 min-w-0"
+        data-more-before={edges.before || undefined}
+        data-more-after={edges.after || undefined}
+        className="scroll-fade-x flex flex-wrap lg:flex-nowrap items-start lg:items-center gap-x-4 sm:gap-x-6 gap-y-1.5 lg:overflow-x-auto no-scrollbar flex-1 min-w-0"
       >
         {insights.map((insight, i) => (
           <div

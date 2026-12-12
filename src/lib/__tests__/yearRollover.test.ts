@@ -116,7 +116,8 @@ describe('December → January rollover (2026 → 2027)', () => {
     const dec31 = projectBalance(start, parseISO('2026-12-31')).vacationBalance
     expect(outlook.projectedPayout).toBeCloseTo(dec31 - 119.99, 2)
 
-    const { events } = openDaily(start, '2026-11-24', '2027-02-12')
+    // Payouts settle once their day is over.
+    const { events } = openDaily(start, '2026-11-24', '2027-02-13')
     const payout = events.find((e) => e.type === 'carryover_payout')!
     expect(payout.date).toBe('2027-02-12')
     expect(Math.abs(-payout.delta - outlook.projectedPayout)).toBeLessThan(0.05)
@@ -150,7 +151,8 @@ describe('what carries into the new year', () => {
   })
 
   it('vacation over the cap loses only the excess, and January usage counts against the excess first', () => {
-    const plain = openDaily(base({ currentVacationHours: 100 }), '2026-12-31', '2027-02-12')
+    // Through the day after the payout payday: payouts settle once their day is over.
+    const plain = openDaily(base({ currentVacationHours: 100 }), '2026-12-31', '2027-02-13')
     const plainPayout = -plain.events.find((e) => e.type === 'carryover_payout')!.delta
     expect(plainPayout).toBeCloseTo(100 - 79.98, 1)
     // Keeps exactly the cap plus everything earned since Jan 1.
@@ -162,7 +164,7 @@ describe('what carries into the new year', () => {
         plannedVacations: [{ id: 'jan', startDate: '2027-01-11', endDate: '2027-01-12', hourSource: 'vacation', locked: false }],
       }),
       '2026-12-31',
-      '2027-02-12',
+      '2027-02-13',
     )
     const reducedPayout = -usedInJanuary.events.find((e) => e.type === 'carryover_payout')!.delta
     expect(reducedPayout).toBeCloseTo(plainPayout - 16, 1)
@@ -204,7 +206,7 @@ describe('what carries into the new year', () => {
       bankHoursLog: [{ id: 'late-dec', date: '2026-12-21', hours: 5, appliedToBalance: false }],
     })
     start.policy = { ...start.policy, ...LEGACY_BANK_POLICY }
-    const { events, daily } = openDaily(start, '2026-12-01', '2027-02-26')
+    const { events, daily } = openDaily(start, '2026-12-01', '2027-02-27')
     expect(events.filter((e) => e.type === 'bank_payout' && e.delta < 0).map((e) => [e.date, e.delta])).toEqual([
       ['2026-12-18', -10], // first payday on/after Dec 15
       ['2027-02-26', -5], // first payday on/after Feb 15

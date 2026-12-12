@@ -2,10 +2,17 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 import type { AppState, BankHoursEntry, PlannedVacation } from './lib/types'
 import {
   loadStateAsync,
+  loadInstantSnapshot,
+  reconcileInstantSnapshot,
+  keepCopyForRecovery,
+  keepUnsavedForRecovery,
   saveState,
   clearState,
   subscribeToCrossTabUpdates,
   describeRestoredBackup,
+  buildBackupJson,
+  backupFilename,
+  validateImportedState,
 } from './lib/storage'
 import { SetupWizard } from './components/SetupWizard'
 import { Dashboard } from './components/Dashboard'
@@ -17,8 +24,9 @@ import { getNowInZone } from './lib/timeUtils'
 import { migrateState } from './lib/migrate'
 import { applyDebit, applyRefund, applyBreakdownRefund } from './lib/balances'
 import { unbookPlannedEntry, unbookPlannedDates, preparePlannedEdit } from './lib/plannedLedger'
-import { countWorkDays } from './lib/projection'
-import { parseISO } from 'date-fns'
+import { planAddition } from './lib/plannedMerge'
+import { bankPayoutDates, countWorkDays, payoutsSettledThrough } from './lib/projection'
+import { addDays, format, parseISO } from 'date-fns'
 import { showMoveNoticeOnce } from './migration/moveNotice'
 
 const CATCH_UP_HISTORY_LIMIT = 50
@@ -64,6 +72,23 @@ function reconcile(state: AppState): AppState {
   return appendCatchUpHistory(state, result)
 }
 
+/** Has a bank payout already settled into the stored balance paid out hours
+ *  banked on `entryDate`? A payout zeroes everything banked through its own
+ *  date, so an entry on the payout day counts as paid out. */
+function bankEntryPaidOut(state: AppState, entryDate: string): boolean {
+  const settled =
+    payoutsSettledThrough(state.profile) ?? getNowInZone(state.profile.timezone || 'America/New_York').isoDate
+  return bankPayoutDates(
+    state.policy,
+    parseISO(state.profile.lastPaydayDate),
+    Number(entryDate.slice(0, 4)) - 1,
+    Number(settled.slice(0, 4)) + 1,
+  ).some((d) => {
+    const iso = format(d, 'yyyy-MM-dd')
+    return iso >= entryDate && iso <= settled
+  })
+}
+
 /** Field-level identity check: did any of the user-visible balance fields
  *  change? Used to know when to bump lastSyncDate on a manual edit. */
 function balancesChanged(
@@ -79,17 +104,259 @@ function balancesChanged(
   )
 }
 
+/** Migration plus catch-up without side effects, so it can run during the
+ *  first render. The caller shows the summary toast, if any, from an effect. */
+function restoreSnapshot(state: AppState): { state: AppState; catchUpMessage: string | null } {
+  const migrated = migrateState(state)
+  const result = catchUpState(migrated)
+  return {
+    state: appendCatchUpHistory(migrated, result),
+    catchUpMessage: result.applied ? summarizeCatchUp(result.events) : null,
+  }
+}
+
+interface InstantOpen {
+  restored: AppState
+  /** The exact local bytes it was opened from. */
+  raw: string
+  isDemo: boolean
+  catchUpMessage: string | null
+}
+
+/** Open straight from the synchronous localStorage copy when it is usable.
+ *  Returns null (the blocking two-store load) for anything else. */
+function openInstantly(): InstantOpen | null {
+  const snapshot = loadInstantSnapshot()
+  if (!snapshot) return null
+  try {
+    const { state, catchUpMessage } = restoreSnapshot(snapshot.state)
+    return { restored: state, raw: snapshot.raw, isDemo: snapshot.state.profile.displayName === 'Demo User', catchUpMessage }
+  } catch {
+    // Let the blocking load meet the same problem and show its error card.
+    return null
+  }
+}
+
+/** A hung browser database must not hold saves forever while the planner is
+ *  usable: past this, the check fails safely (error card, edits kept). */
+const STORAGE_CHECK_TIMEOUT_MS = 6000
+
+function withTimeout<T>(promise: Promise<T>): Promise<T> {
+  return new Promise<T>((resolve, reject) => {
+    const timer = window.setTimeout(() => {
+      reject(new Error('The browser database did not answer. Close other Schedule Planner tabs, then retry; your saved data is unchanged.'))
+    }, STORAGE_CHECK_TIMEOUT_MS)
+    promise.then(
+      (value) => { window.clearTimeout(timer); resolve(value) },
+      (error: unknown) => { window.clearTimeout(timer); reject(error) },
+    )
+  })
+}
+
+function downloadPlanner(state: AppState, suffix: string): void {
+  const url = URL.createObjectURL(new Blob([buildBackupJson(state)], { type: 'application/json' }))
+  const a = document.createElement('a')
+  a.href = url
+  a.download = backupFilename().replace('.json', `-${suffix}.json`)
+  a.click()
+  setTimeout(() => URL.revokeObjectURL(url), 1000)
+}
+
+/** Hydration phases:
+ *  - loading: the blocking two-store load (no usable local copy); card shown.
+ *  - syncing: opened from the local copy; IndexedDB is read in the background
+ *    and no save of any kind happens until that check settles.
+ *  - settling: another copy turned up (newer in IndexedDB, or saved by
+ *    another tab) after the user changed something; it is being kept for
+ *    recovery before saves resume.
+ *  - ready: both stores checked; saves flow normally.
+ *  - error: a store could not be checked safely; card with Try again. */
+type Hydration = 'loading' | 'syncing' | 'settling' | 'ready' | 'error'
+
+/** Apply a settings edit only if the result is something the loader accepts.
+ *  An edit the loader would reject (a cleared date field, hours per day over
+ *  24) would otherwise be saved and leave the app stuck on the recovery screen
+ *  after a reload. A rejected edit leaves the field showing the old value. */
+function keepIfLoadable<T extends { state: AppState | null }>(prev: T, next: AppState): T {
+  if (prev.state && validateImportedState(prev.state) && !validateImportedState(next)) return prev
+  return { ...prev, state: next }
+}
+
 export default function App() {
-  const [{ state, isDemo }, setAppData] = useState<{ state: AppState | null; isDemo: boolean }>({ state: null, isDemo: false })
-  const [hydration, setHydration] = useState<'loading' | 'ready' | 'error'>('loading')
+  const [instant] = useState(openInstantly)
+  const [{ state, isDemo }, setAppData] = useState<{ state: AppState | null; isDemo: boolean }>(() =>
+    instant ? { state: instant.restored, isDemo: instant.isDemo } : { state: null, isDemo: false },
+  )
+  const [hydration, setHydration] = useState<Hydration>(instant ? 'syncing' : 'loading')
   const [hydrationAttempt, setHydrationAttempt] = useState(0)
   const [hydrationError, setHydrationError] = useState('')
+  // Keep a downloadable copy until recovery is confirmed, even across retries.
+  const [unsavedDownload, setUnsavedDownload] = useState<AppState | null>(null)
   const lastPersistedRef = useRef<AppState | null>(null)
+  // The state the planner opened with (or last took from another tab). While
+  // saves are held, anything else on screen is a change the user made.
+  const baselineRef = useRef<AppState | null>(instant?.restored ?? null)
+  // Another copy to keep before saves resume (settling).
+  const keepCopyRef = useRef<AppState | null>(null)
+  // Catch-up summary for a swap to another copy, shown once it is applied.
+  const swapToastRef = useRef<string | null>(null)
+  // Changes made while saves were held that could not be saved normally.
+  const unsavedRef = useRef<AppState | null>(null)
+  const holdingRef = useRef(instant !== null)
+  // Bumped by a reset during the check, so its late result is ignored.
+  const checkGenerationRef = useRef(0)
+  const stateRef = useRef<AppState | null>(state)
+
+  // Never let changes made during the background check vanish: if that check
+  // fails or must start over, keep them as a recovery copy beside the
+  // untouched saved copies.
+  useEffect(() => {
+    holdingRef.current = hydration === 'syncing' || hydration === 'settling'
+    stateRef.current = state
+    const unsaved = unsavedRef.current
+    if (!unsaved) return
+    unsavedRef.current = null
+    setUnsavedDownload(unsaved)
+    void withTimeout(keepUnsavedForRecovery(unsaved)).catch(() => false).then((kept) => {
+      if (kept) {
+        setUnsavedDownload((copy) => copy === unsaved ? null : copy)
+        return
+      }
+      showToast({
+        message: 'We couldn’t confirm that your changes were saved. Download them before closing this page.',
+        duration: 60_000,
+        action: { label: 'Download changes', onClick: () => downloadPlanner(unsaved, 'unsaved-changes') },
+      })
+    })
+  }, [hydration, state])
+
+  // Closing or hiding the page while saves are held must not lose changes.
+  useEffect(() => {
+    let lastKept: AppState | null = null
+    const keepIfHeld = () => {
+      const current = stateRef.current
+      if (!holdingRef.current || !current || current === baselineRef.current || current === lastKept) return
+      lastKept = current
+      void keepUnsavedForRecovery(current)
+    }
+    const onVisibility = () => {
+      if (document.visibilityState === 'hidden') keepIfHeld()
+    }
+    window.addEventListener('pagehide', keepIfHeld)
+    document.addEventListener('visibilitychange', onVisibility)
+    return () => {
+      window.removeEventListener('pagehide', keepIfHeld)
+      document.removeEventListener('visibilitychange', onVisibility)
+    }
+  }, [])
 
   useEffect(() => {
+    const message = instant?.catchUpMessage
+    if (!message) return
+    const t = window.setTimeout(() => showToast({ message, duration: 6000 }), 0)
+    return () => window.clearTimeout(t)
+  }, [instant])
+
+  // Background check of IndexedDB after an instant open. Saves are held until
+  // it settles, so neither store is written before both have been read.
+  useEffect(() => {
+    if (!instant) return
     let active = true
-    loadStateAsync().then((loaded) => {
+    const stashEdits = (prev: { state: AppState | null; isDemo: boolean }) => {
+      if (prev.state && prev.state !== baselineRef.current) unsavedRef.current = prev.state
+    }
+    const generation = checkGenerationRef.current
+    const current = () => active && generation === checkGenerationRef.current
+    withTimeout(reconcileInstantSnapshot(instant.raw)).then((outcome) => {
+      if (!current()) return
+      if (outcome.kind === 'keep') {
+        setHydration('ready')
+        return
+      }
+      if (outcome.kind === 'recheck') {
+        // Local storage was emptied or damaged meanwhile (e.g. a reset in
+        // another tab). Decide again with the full blocking load.
+        setAppData((prev) => {
+          stashEdits(prev)
+          return { state: null, isDemo: false }
+        })
+        setHydration('loading')
+        setHydrationAttempt((n) => n + 1)
+        return
+      }
+      // 'newer' (IndexedDB) or 'local-changed' (another tab saved).
+      const other = outcome.state
+      const restored = restoreSnapshot(other)
+      // Captured outside the updater so a repeated call decides the same way.
+      const base = baselineRef.current
+      setAppData((prev) => {
+        // Decided inside the updater so an edit still being rendered counts.
+        if (prev.state !== base) {
+          keepCopyRef.current = other
+          swapToastRef.current = null
+          return prev
+        }
+        keepCopyRef.current = null
+        swapToastRef.current = restored.catchUpMessage
+        baselineRef.current = restored.state
+        return { state: restored.state, isDemo: other.profile.displayName === 'Demo User' }
+      })
+      setHydration('settling')
+    }).catch((error: unknown) => {
+      if (!current()) return
+      setAppData((prev) => {
+        stashEdits(prev)
+        return prev
+      })
+      setHydrationError(error instanceof Error ? error.message : 'Please reopen this page after browser storage is available.')
+      setHydration('error')
+    })
+    return () => { active = false }
+  }, [instant])
+
+  // The user changed something before another copy turned up. Keep what they
+  // see, keep the other copy for recovery, and only then save.
+  useEffect(() => {
+    if (hydration !== 'settling') return
+    const keep = keepCopyRef.current
+    let active = true
+    // No copy to keep means we swapped to the other copy; saves then resume
+    // and write it to both stores.
+    ;(keep ? withTimeout(keepCopyForRecovery(keep)) : Promise.resolve()).then(() => {
       if (!active) return
+      keepCopyRef.current = null
+      setHydration('ready')
+      if (!keep) {
+        const message = swapToastRef.current
+        swapToastRef.current = null
+        if (message) showToast({ message, duration: 6000 })
+        return
+      }
+      showToast({
+        message: 'A newer saved copy turned up after you started editing. Your edits are kept, and so is that copy.',
+        duration: 20_000,
+        action: { label: 'Download that copy', onClick: () => downloadPlanner(keep, 'newer-copy') },
+      })
+    }).catch((error: unknown) => {
+      if (!active) return
+      setAppData((prev) => {
+        if (prev.state && prev.state !== baselineRef.current) unsavedRef.current = prev.state
+        return prev
+      })
+      setHydrationError(error instanceof Error ? error.message : 'A newer saved copy could not be kept.')
+      setHydration('error')
+    })
+    return () => { active = false }
+  }, [hydration])
+
+  useEffect(() => {
+    // The first attempt was already handled by the instant open.
+    if (hydrationAttempt === 0 && instant) return
+    // Retrying a stalled database must also have a deadline. Cancel the
+    // expired load itself so a late read cannot repair over a later retry.
+    const attempt = new AbortController()
+    withTimeout(loadStateAsync(attempt.signal)).then((loaded) => {
+      if (attempt.signal.aborted) return
       const restored = loaded ? reconcile(migrateState(loaded)) : null
       setAppData(prev => {
         // A different tab may have saved while the asynchronous mirror write
@@ -99,13 +366,14 @@ export default function App() {
       })
       setHydration('ready')
     }).catch((error: unknown) => {
-      if (active) {
+      if (!attempt.signal.aborted) {
+        attempt.abort()
         setHydrationError(error instanceof Error ? error.message : 'Please reopen this page after browser storage is available.')
         setHydration('error')
       }
     })
-    return () => { active = false }
-  }, [hydrationAttempt])
+    return () => attempt.abort()
+  }, [hydrationAttempt, instant])
 
   // Re-run catch-up if the tab stays open across a calendar-day boundary or
   // becomes visible again after being hidden — paydays / Jan 1 grants /
@@ -117,6 +385,9 @@ export default function App() {
     const tick = () => {
       setAppData((prev) => {
         if (!prev.state) return prev
+        // While saves are held the open already ran catch-up, and a change
+        // here would read as a user edit. The next tick after the check runs.
+        if (holdingRef.current) return prev
         const tz = prev.state.profile.timezone || 'America/New_York'
         const todayIso = getNowInZone(tz).isoDate
         if (todayIso === lastSyncedDay) return prev
@@ -174,6 +445,9 @@ export default function App() {
       // land raw and crash projection/catch-up. (No reconcile here — the
       // writing tab already reconciled before saving.)
       const migrated = migrateState(incoming)
+      // Captured outside the updater so a repeated call decides the same way.
+      const holding = holdingRef.current
+      const base = baselineRef.current
       setAppData((prev) => {
         if (!prev.state) {
           lastPersistedRef.current = migrated
@@ -190,6 +464,13 @@ export default function App() {
             JSON.stringify(migrated.plannedVacations) &&
           JSON.stringify(prev.state.bankHoursLog) === JSON.stringify(migrated.bankHoursLog)
         if (same) return prev
+        // While saves are held, a snapshot from another tab is not a change
+        // made here; and a change made here, not yet saved, must not vanish
+        // under it, so it is kept for recovery.
+        if (holding) {
+          if (prev.state !== base) unsavedRef.current = prev.state
+          baselineRef.current = migrated
+        }
         // Point lastPersistedRef at the incoming snapshot so the save effect
         // does NOT write it straight back (which would re-stamp savedAt and
         // start a localStorage→IDB ping-pong between the two tabs).
@@ -239,7 +520,9 @@ export default function App() {
     const reconciled = reconcile(migrated)
     const isDemoData = reconciled.profile.displayName === 'Demo User'
     setAppData({ state: reconciled, isDemo: isDemoData })
-    saveState(reconciled)
+    // While the background check holds saves, the save effect writes this
+    // once both stores have been read (an import counts as an edit there).
+    if (!holdingRef.current) saveState(reconciled)
   }, [])
 
   const updateProfile = useCallback(
@@ -262,8 +545,15 @@ export default function App() {
           const prevSync = prev.state.profile.lastSyncDate
           nextProfile.lastSyncDate =
             prevSync && prevSync > zonedToday ? prevSync : zonedToday
+          // Typed balances are as of now, before a payout dated today runs
+          // (payouts follow the day's PTO), so leave today's payout pending.
+          // Payouts are self-limiting (excess over cap, zero the bank), so a
+          // balance typed after the payout is unaffected.
+          if (payoutsSettledThrough(nextProfile) === zonedToday) {
+            nextProfile.payoutsSettledThrough = format(addDays(parseISO(zonedToday), -1), 'yyyy-MM-dd')
+          }
         }
-        return { ...prev, state: { ...prev.state, profile: nextProfile } }
+        return keepIfLoadable(prev, { ...prev.state, profile: nextProfile })
       })
     },
     [],
@@ -273,7 +563,10 @@ export default function App() {
     (updates: Partial<AppState['policy']>) => {
       setAppData((prev) => {
         if (!prev.state) return prev
-        return { ...prev, state: { ...prev.state, policy: { ...prev.state.policy, ...updates } } }
+        return keepIfLoadable(prev, {
+          ...prev.state,
+          policy: { ...prev.state.policy, ...updates },
+        })
       })
     },
     [],
@@ -282,97 +575,31 @@ export default function App() {
   const addVacation = useCallback((vacation: PlannedVacation) => {
     setAppData((prev) => {
       if (!prev.state) return prev
-      const newVacations = [...prev.state.plannedVacations]
-      // Only auto-merge PLANNED entries with other overlapping PLANNED entries.
-      // Never merge a logged_past entry (it already mutated balances) and never
-      // merge across kind — doing so corrupts balances. logged_past incoming
-      // entries don't come through addVacation, but guard anyway.
-      const incomingKind = vacation.kind ?? 'planned'
-      const overlapping =
-        incomingKind === 'planned'
-          ? newVacations.filter(
-              (v) =>
-                (v.kind ?? 'planned') === 'planned' &&
-                v.startDate <= vacation.endDate &&
-                v.endDate >= vacation.startDate,
-            )
-          : []
-
-      if (overlapping.length > 0) {
-        const allDates = [
-          vacation.startDate,
-          vacation.endDate,
-          ...overlapping.flatMap((v) => [v.startDate, v.endDate]),
-        ].sort()
-        const mergedStart = allDates[0]
-        const mergedEnd = allDates[allDates.length - 1]
-
-        // Preserve data across the merge instead of discarding the overlapped
-        // entries' fields. Notes are concatenated (distinct, joined with " · "),
-        // hoursPerDay takes the MIN (most conservative), and most other fields
-        // prefer the incoming entry but fall back to any overlapped value.
-        const merged = [...overlapping, vacation]
-        const notes = Array.from(
-          new Set(
-            merged
-              .map((v) => v.note?.trim())
-              .filter((n): n is string => !!n),
-          ),
-        )
-        const mergedNote = notes.length > 0 ? notes.join(' · ') : undefined
-
-        const hoursPerDayValues = merged
-          .map((v) => v.hoursPerDay)
-          .filter((h): h is number => typeof h === 'number')
-        const mergedHoursPerDay =
-          hoursPerDayValues.length > 0 ? Math.min(...hoursPerDayValues) : undefined
-
-        // Keep a consistent hourSource: prefer the incoming entry's. If the
-        // overlapped entries used a different source, note it rather than
-        // silently dropping it.
-        const distinctSources = Array.from(new Set(merged.map((v) => v.hourSource)))
-        const sourceNote =
-          distinctSources.length > 1
-            ? `sources merged: ${distinctSources.join(', ')}`
-            : undefined
-        const finalNote =
-          sourceNote && mergedNote
-            ? `${mergedNote} · ${sourceNote}`
-            : sourceNote ?? mergedNote
-
-        // Undo elapsed, recorded days before replacing overlapping plans.
-        // The merged plan's current deduction is then derived exactly once.
-        const unbooked = overlapping.reduce((current, entry) => unbookPlannedEntry(current, entry.id), prev.state)
-        const firstOverlap = overlapping[0]
-        const mergedEntry: PlannedVacation = {
-          ...firstOverlap,
-          ...vacation,
-          startDate: mergedStart,
-          endDate: mergedEnd,
-          kind: 'planned',
-          appliedDeductions: undefined,
-          debitedFrom: undefined,
-          note: finalNote,
-          hoursPerDay: mergedHoursPerDay,
-          // Prefer incoming display/time fields, but keep an overlapped value
-          // when the incoming entry doesn't supply one.
-          timeOffStart: vacation.timeOffStart ?? firstOverlap.timeOffStart,
-          timeOffEnd: vacation.timeOffEnd ?? firstOverlap.timeOffEnd,
-          customEmoji: vacation.customEmoji ?? firstOverlap.customEmoji,
-        }
-
-        const filtered = newVacations.filter((v) => !overlapping.includes(v))
-        filtered.push(mergedEntry)
+      // Overlapping planned entries merge (lib/plannedMerge has the rules).
+      const plan = planAddition(prev.state, vacation)
+      if (plan.kind === 'locked') {
+        const { locked } = plan
+        setTimeout(() => {
+          showToast({
+            message: `Not added: it overlaps your locked time off ${locked.startDate} to ${locked.endDate}. Unlock that entry first to change it.`,
+            duration: 8000,
+          })
+        }, 0)
+        return prev
+      }
+      if (plan.kind === 'merge') {
+        const { startDate, endDate } = plan.merged
+        const n = plan.overlapping.length
         setTimeout(() => {
           showToast({
             message:
-              overlapping.length === 1
-                ? `Merged with overlapping entry → ${mergedStart} to ${mergedEnd}`
-                : `Merged with ${overlapping.length} overlapping entries → ${mergedStart} to ${mergedEnd}`,
+              n === 1
+                ? `Merged with overlapping entry → ${startDate} to ${endDate}`
+                : `Merged with ${n} overlapping entries → ${startDate} to ${endDate}`,
             duration: 6000,
           })
         }, 0)
-        return { ...prev, state: { ...unbooked, plannedVacations: filtered } }
+        return { ...prev, state: plan.state }
       }
 
       // Undo of an active trip must restore its exact dated draws, including
@@ -388,7 +615,7 @@ export default function App() {
           currentVacationHours:r2(prev.state.profile.currentVacationHours-restoredDraw.vacation),
           currentSickHours:r2(prev.state.profile.currentSickHours-restoredDraw.sick),
           currentBankHours:r2(prev.state.profile.currentBankHours-restoredDraw.bank)},
-        plannedVacations: [...newVacations, vacation] } }
+        plannedVacations: [...prev.state.plannedVacations, vacation] } }
     })
   }, [])
 
@@ -558,6 +785,9 @@ export default function App() {
       const tz = prev.state.profile.timezone || 'America/New_York'
       const todayIso = getNowInZone(tz).isoDate
       const isFuture = entry.date > todayIso
+      // Re-adding an entry a settled payout already covered (Undo after a
+      // delete) must not credit hours the payout zeroed.
+      const credit = !isFuture && !bankEntryPaidOut(prev.state, entry.date)
       const stamped: BankHoursEntry = { ...entry, appliedToBalance: !isFuture }
       return {
         ...prev,
@@ -565,9 +795,9 @@ export default function App() {
           ...prev.state,
           profile: {
             ...prev.state.profile,
-            currentBankHours: isFuture
-              ? prev.state.profile.currentBankHours
-              : prev.state.profile.currentBankHours + entry.hours,
+            currentBankHours: credit
+              ? prev.state.profile.currentBankHours + entry.hours
+              : prev.state.profile.currentBankHours,
           },
           bankHoursLog: [...prev.state.bankHoursLog, stamped],
         },
@@ -584,13 +814,17 @@ export default function App() {
       // Future-dated entries that never reached their date weren't applied,
       // so removing them shouldn't affect the running total.
       const wasApplied = entry.appliedToBalance !== false
+      // If a settled bank payout already paid this entry's hours out, the
+      // balance no longer holds them: subtracting again drove the bank
+      // negative. Completed payouts aren't reopened (balance model).
+      const paidOutSince = bankEntryPaidOut(prev.state, entry.date)
       return {
         ...prev,
         state: {
           ...prev.state,
           profile: {
             ...prev.state.profile,
-            currentBankHours: wasApplied
+            currentBankHours: wasApplied && !paidOutSince
               ? prev.state.profile.currentBankHours - entry.hours
               : prev.state.profile.currentBankHours,
           },
@@ -617,6 +851,15 @@ export default function App() {
   const resetToSetup = useCallback(() => {
     clearState()
     setAppData({ state: null, isDemo: false })
+    // A reset deliberately clears both stores, so a background check still
+    // running has nothing left to protect: end the hold and ignore it, or
+    // setup completed right after would be held and sent back to the wizard.
+    if (holdingRef.current) {
+      checkGenerationRef.current += 1
+      holdingRef.current = false
+      keepCopyRef.current = null
+      setHydration('ready')
+    }
   }, [])
 
   // Restore straight from the welcome screen (e.g. after clearing browser
@@ -625,7 +868,7 @@ export default function App() {
   const handleWelcomeRestore = useCallback((incoming: AppState) => {
     const reconciled = reconcile(migrateState(incoming))
     setAppData({ state: reconciled, isDemo: reconciled.profile.displayName === 'Demo User' })
-    saveState(reconciled)
+    if (!holdingRef.current) saveState(reconciled)
     setTimeout(() => {
       showToast({ message: describeRestoredBackup(reconciled), duration: 6000 })
     }, 0)
@@ -634,14 +877,22 @@ export default function App() {
   const handleSetupComplete = useCallback(
     (newState: AppState, demo: boolean) => {
       setAppData({ state: newState, isDemo: demo })
-      saveState(newState)
+      if (!holdingRef.current) saveState(newState)
     },
     [],
   )
 
+  const recovery = unsavedDownload && (
+    <div className="rounded-lg bg-slate-900 p-3 text-sm text-slate-100" role="status">
+      Recent edits may be missing from your saved planner.{' '}
+      <button className="min-h-11 font-medium underline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-cyan-300"
+        onClick={() => downloadPlanner(unsavedDownload, 'unsaved-changes')}>Download unsaved changes</button>
+    </div>
+  )
+
   // Do not offer setup or editable stale data until both persistent stores
   // have been checked. A failed read must never look like a new account.
-  if (hydration !== 'ready') {
+  if (hydration === 'loading' || hydration === 'error') {
     return (
       <main className="min-h-screen flex items-center justify-center p-6 bg-slate-950 text-slate-100">
         {/* While loading, the card fades in only after a short delay: most
@@ -652,14 +903,15 @@ export default function App() {
           <p className="mt-3 text-sm leading-relaxed text-slate-300">
             {hydration === 'loading' ? 'Checking both saved copies before opening your planner.' : `We couldn’t safely open your saved data. Your existing records have been left in place. ${hydrationError}`}
           </p>
-          {hydration === 'error' && <button className="mt-5 rounded-lg bg-cyan-700 px-4 py-2 font-medium focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-cyan-300" onClick={() => { setHydration('loading'); setHydrationAttempt(n => n + 1) }}>Try again</button>}
+          {recovery}
+          {hydration === 'error' && <button className="mt-5 rounded-lg bg-cyan-700 px-4 py-2 font-medium focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-cyan-300" onClick={() => { setAppData({ state: null, isDemo: false }); setHydration('loading'); setHydrationAttempt(n => n + 1) }}>Try again</button>}
         </section>
       </main>
     )
   }
 
   if (!state) {
-    return <SetupWizard onComplete={handleSetupComplete} onRestore={handleWelcomeRestore} />
+    return <>{recovery}<SetupWizard onComplete={handleSetupComplete} onRestore={handleWelcomeRestore} /></>
   }
 
   return (
@@ -686,6 +938,7 @@ export default function App() {
     >
       <div className="min-h-screen flex flex-col">
         <UpdateBanner />
+        {recovery}
         <Dashboard />
       </div>
     </AppContext.Provider>

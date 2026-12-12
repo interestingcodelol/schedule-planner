@@ -10,7 +10,7 @@ import {
 import { Gift, TrendingUp } from 'lucide-react'
 import type { ElementType } from 'react'
 import { useAppState } from '../context'
-import { getNextPayday } from './projection'
+import { firstPaydayOnOrAfter } from './projection'
 import { getNowInZone } from './timeUtils'
 import { computeHolidayDates, getHolidayName } from './holidays'
 import type { AppState, PlannedVacation } from './types'
@@ -51,7 +51,10 @@ export function useUpcomingItems(): {
 function computeInfoEvents(state: AppState, today: Date): InfoEvent[] {
   const items: InfoEvent[] = []
 
-  const nextPayday = getNextPayday(
+  // On or after today: getNextPayday is strictly after today, so on payday
+  // (when catch-up has just recorded today as the last payday) the label
+  // "Payday today" could never show.
+  const nextPayday = firstPaydayOnOrAfter(
     parseISO(state.profile.lastPaydayDate),
     state.policy.payPeriodLengthDays,
     today,

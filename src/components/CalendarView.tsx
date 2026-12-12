@@ -48,7 +48,7 @@ export function CalendarView() {
   useEffect(
     () =>
       whenIdle(() => {
-        // A failed preload is harmless: lazy() fetches again when the editor opens.
+        // A failed preload is harmless: opening the editor shows the reload notice.
         loadDayPopover().catch(() => {})
       }),
     [],
@@ -371,7 +371,7 @@ export function CalendarView() {
 
       {/* Day modal */}
       {popoverDate && (
-        <LazyPanelBoundary>
+        <LazyPanelBoundary resetKey={popoverDate} onDismiss={() => setPopoverDate(null)}>
           <Suspense fallback={null}>
             <DayPopover
               date={popoverDate}

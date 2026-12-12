@@ -7,9 +7,12 @@ name: Deploy the permanent address
 # Why this is safe in a public repository:
 # - It runs only when a maintainer starts it by hand (workflow_dispatch);
 #   pull requests, including ones from forks, can never trigger it.
-# - The Cloudflare token lives in the `permanent-address` environment, whose
-#   secrets are released only to this job, only on main. Add required
-#   reviewers to that environment for a second pair of eyes.
+# - The Cloudflare token lives in the `permanent-address` environment. Set
+#   that environment up BEFORE adding the secrets (README "Deploying"): limit
+#   its deployment branches to main and add a required reviewer. Without the
+#   branch rule, anyone with write access could run an edited copy of this
+#   file from another branch, because the `github.ref` check below lives in
+#   that branch's copy.
 # - It does nothing until the repository variable PERMANENT_DEPLOY is `on`.
 #
 # Actions are pinned to commit SHAs because this job holds a secret.

@@ -79,7 +79,13 @@ export function StatusCards() {
               )}
             </span>
           ) : (
-            `Vac ${fmt(yearEnd.vacationBalance)} · Sick ${fmt(yearEnd.sickBalance)}${!state.policy.hideBankHours ? ` · Bank ${fmt(yearEnd.bankBalance)}` : ''}`
+            `Vac ${fmt(yearEnd.vacationBalance)} · Sick ${fmt(yearEnd.sickBalance)}${
+              // The total above includes bank hours, so show them whenever
+              // there are any, even with the bank pool hidden (as chat does).
+              !state.policy.hideBankHours || yearEnd.bankBalance !== 0
+                ? ` · Bank ${fmt(yearEnd.bankBalance)}`
+                : ''
+            }`
           )
         }
       />

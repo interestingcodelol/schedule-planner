@@ -233,11 +233,25 @@ export function Dashboard() {
         </div>
       </main>
 
-      <LazyPanelBoundary>
+      {/* One boundary per panel, so a panel whose code fails to download
+          never takes the others down with it. */}
+      <LazyPanelBoundary resetKey={chatOpen} onDismiss={() => setChatOpen(false)}>
         <Suspense fallback={null}>
           {chatOpen && <ChatAssistant onClose={() => setChatOpen(false)} />}
+        </Suspense>
+      </LazyPanelBoundary>
+      <LazyPanelBoundary>
+        <Suspense fallback={null}>
           <GuidedTour />
+        </Suspense>
+      </LazyPanelBoundary>
+      <LazyPanelBoundary resetKey={showSettings} onDismiss={() => setShowSettings(false)}>
+        <Suspense fallback={null}>
           {showSettings && <SettingsModal onClose={() => setShowSettings(false)} />}
+        </Suspense>
+      </LazyPanelBoundary>
+      <LazyPanelBoundary resetKey={showWhatsNew} onDismiss={() => setShowWhatsNew(false)}>
+        <Suspense fallback={null}>
           {showWhatsNew && <WhatsNew onClose={() => setShowWhatsNew(false)} />}
         </Suspense>
       </LazyPanelBoundary>
