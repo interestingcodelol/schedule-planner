@@ -4,7 +4,8 @@
 # every end-to-end run uses exactly these headers.
 #
 # Content-Security-Policy, in short: only this site's own scripts, styles,
-# images and requests. No inline script anywhere. One inline <style> is
+# images and requests, and the open line of linked devices (older Safari does
+# not count wss: as 'self'). No inline script anywhere. One inline <style> is
 # allowed by hash: the move page's (MOVE_PAGE_CSS in src/migration/ui.ts;
 # src/migration/__tests__/headers.test.ts checks the hash). React's style
 # props are set through the CSSOM, which CSP does not block.
@@ -21,7 +22,7 @@
 # through postMessage, which COOP would cut.
 
 /*
-  Content-Security-Policy: default-src 'none'; script-src 'self'; style-src 'self' 'sha256-QhZyJ74/+I2W2vR+0IBQe/37fjfYzEDSR6UcupfErgg='; img-src 'self' data:; font-src 'self'; connect-src 'self'; manifest-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'; object-src 'none'
+  Content-Security-Policy: default-src 'none'; script-src 'self'; style-src 'self' 'sha256-QhZyJ74/+I2W2vR+0IBQe/37fjfYzEDSR6UcupfErgg='; img-src 'self' data:; font-src 'self'; connect-src 'self' wss://planner.koenvandenbrand.com; manifest-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'; object-src 'none'
   Strict-Transport-Security: max-age=63072000; includeSubDomains
   X-Content-Type-Options: nosniff
   X-Frame-Options: DENY

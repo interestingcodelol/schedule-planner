@@ -4,10 +4,11 @@ import react from '@vitejs/plugin-react'
 import tailwindcss from '@tailwindcss/vite'
 import { execFileSync } from 'child_process'
 import { createHash } from 'crypto'
-import { existsSync, readFileSync, writeFileSync } from 'fs'
+import { existsSync, readdirSync, readFileSync, writeFileSync } from 'fs'
 import { join, resolve } from 'path'
 import { fileURLToPath } from 'url'
 import { headersFor, parseHeaders } from './scripts/staticHeaders.ts'
+import { serviceWorkerSource } from './scripts/serviceWorker.ts'
 import { MOVE_PAGE_CSS } from './src/migration/ui.ts'
 
 // Single build ID shared between the JS bundle and version.json
@@ -37,6 +38,20 @@ function versionPlugin(): Plugin {
         resolve(outDir, 'version.json'),
         JSON.stringify({ v: BUILD_ID, commit: buildCommit() }),
       )
+    },
+  }
+}
+
+/** Lists the built files for the worker that opens the planner offline. The
+ *  bridge build gets none: the previous address must never keep an old copy. */
+function offlinePlugin(): Plugin {
+  return {
+    name: 'offline-worker',
+    writeBundle(options) {
+      if (BRIDGE) return
+      const outDir = options.dir || 'dist'
+      const files = readdirSync(resolve(outDir, 'assets')).filter((f) => /\.(js|css|woff2)$/.test(f)).sort()
+      writeFileSync(resolve(outDir, 'sw.js'), serviceWorkerSource(BUILD_ID, files.map((f) => `./assets/${f}`)))
     },
   }
 }
@@ -73,8 +88,10 @@ function bridgeEntryPlugin(): Plugin {
       order: 'pre',
       handler(html, ctx) {
         if (!BRIDGE || !ctx.filename.endsWith('index.html')) return html
-        const swapped = html.replace('/src/main.tsx', '/src/migration/bridgeMain.ts')
-        if (swapped === html) throw new Error('bridge build: app entry not found in index.html')
+        const swapped = html
+          .replace(/^.*<!-- app only -->\n/gm, '')
+          .replace('/src/main.tsx', '/src/migration/bridgeMain.ts')
+        if (!swapped.includes('bridgeMain')) throw new Error('bridge build: app entry not found in index.html')
         // GitHub Pages cannot send response headers, so the bridge carries its
         // policy in a <meta> tag: its own scripts only, its one <style> by
         // hash, no network requests at all. (frame-ancestors cannot be set
@@ -103,7 +120,7 @@ export default defineConfig({
   define: {
     __BUILD_ID__: JSON.stringify(BUILD_ID),
   },
-  plugins: [react(), tailwindcss(), versionPlugin(), bridgeEntryPlugin(), previewHeadersPlugin()],
+  plugins: [react(), tailwindcss(), versionPlugin(), offlinePlugin(), bridgeEntryPlugin(), previewHeadersPlugin()],
   build: {
     rollupOptions: {
       // migrate.html receives a planner on the permanent address.

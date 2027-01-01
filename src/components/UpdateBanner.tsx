@@ -1,5 +1,4 @@
 import { useState, useEffect } from 'react'
-import { RefreshCw } from 'lucide-react'
 import { updateAvailable, onUpdateChange } from '../main'
 
 export function UpdateBanner() {
@@ -7,25 +6,26 @@ export function UpdateBanner() {
 
   useEffect(() => {
     const unsub = onUpdateChange(() => setShow(updateAvailable))
-    return () => { unsub() }
+    return () => {
+      unsub()
+    }
   }, [])
 
   if (!show) return null
 
   return (
-    <div className="fixed top-0 left-0 right-0 z-40 flex items-center justify-center py-2 px-4 bg-blue-600 text-white text-sm font-medium shadow-lg animate-slide-down">
-      <span>A new version is available.</span>
+    <div
+      className="fixed inset-x-0 top-0 z-40 flex items-center justify-center gap-1 pt-[env(safe-area-inset-top)] pl-4 pr-1 bg-blue-600 hover:bg-blue-500 text-white text-sm animate-slide-down"
+      role="status"
+    >
+      <span className="py-2">There’s a new version.</span>
       <button
         onClick={() => window.location.reload()}
-        className="ml-3 inline-flex items-center gap-1.5 px-3 py-1 bg-white/20 hover:bg-white/30 active:scale-95 rounded-lg transition-all text-sm font-semibold"
+        className="min-h-11 px-3 font-semibold underline underline-offset-4"
       >
-        <RefreshCw className="w-3.5 h-3.5" />
         Refresh
       </button>
-      <button
-        onClick={() => setShow(false)}
-        className="ml-2 px-2 py-1 text-white/70 hover:text-white transition-colors text-xs"
-      >
+      <button onClick={() => setShow(false)} className="min-h-11 px-3">
         Later
       </button>
     </div>

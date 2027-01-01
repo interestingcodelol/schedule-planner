@@ -1,7 +1,9 @@
 #!/usr/bin/env node
 // Checks the live permanent address after a deploy:
+//   - version.json names the expected commit
 //   - every path answers 200 with exactly the headers public/_headers gives it
-//   - version.json names the expected commit (waits up to ~2 minutes for it)
+//     (both wait up to ~2 minutes: after a deploy some of Cloudflare's servers
+//     answer with the version before it for a while)
 //   - the app page loads its script, and the script answers with immutable caching
 // With --bridge it also checks the previous address serves the bridge build
 // from the same commit.
@@ -29,6 +31,9 @@ const rules = parseHeaders(
   readFileSync(fileURLToPath(new URL('../public/_headers', import.meta.url)), 'utf8'),
 )
 
+const TRIES = 12
+const PAUSE = 10_000
+
 let failures = 0
 const fail = (msg) => {
   failures++
@@ -48,25 +53,48 @@ async function get(url) {
 
 async function waitForCommit(url, label) {
   let seen = null
-  for (let i = 0; i < 12; i++) {
+  for (let i = 0; i < TRIES; i++) {
     try {
       seen = JSON.parse((await get(`${url}?t=${Date.now()}`)).body).commit
     } catch {
       seen = null
     }
     if (seen === COMMIT) return ok(`${label} serves commit ${COMMIT}`)
-    await sleep(10_000)
+    await sleep(PAUSE)
   }
   fail(`${label} serves commit ${seen}, expected ${COMMIT}`)
 }
 
-function checkHeaders(path, res) {
-  const expected = headersFor(rules, path)
-  for (const [name, value] of Object.entries(expected)) {
-    const live = res.headers.get(name)
-    if (live !== value)
-      fail(`${path} ${name}: got ${JSON.stringify(live)}, expected ${JSON.stringify(value)}`)
+/** What is wrong with one answer, or nothing. */
+function problems(path, { res, body }) {
+  if (res.status !== 200) return [`${path} answered ${res.status}`]
+  const expected = headersFor(rules, new URL(path, BASE).pathname)
+  const wrong = Object.entries(expected)
+    .filter(([name, value]) => res.headers.get(name) !== value)
+    .map(
+      ([name, value]) =>
+        `${path} ${name}: got ${JSON.stringify(res.headers.get(name))}, expected ${JSON.stringify(value)}`,
+    )
+  if (path === '/migrate.html' && !body.includes('Moving your planner'))
+    wrong.push('/migrate.html is not the receiver page')
+  if (path.startsWith('/some/deep/link') && !body.includes('<div id="root">'))
+    wrong.push('deep link does not fall back to the app')
+  return wrong
+}
+
+/** Reads a path until it is right, for as long as `waitForCommit` waits. */
+async function checkPath(path) {
+  let wrong = []
+  for (let i = 0; i < TRIES; i++) {
+    if (i > 0) await sleep(PAUSE)
+    try {
+      wrong = problems(path, await get(`${BASE}${path}`))
+    } catch (e) {
+      wrong = [`${path} did not answer: ${e.message}`]
+    }
+    if (wrong.length === 0) return ok(`${path} 200 with the expected headers`)
   }
+  wrong.forEach(fail)
 }
 
 await waitForCommit(`${BASE}/version.json`, 'permanent address')
@@ -74,30 +102,17 @@ await waitForCommit(`${BASE}/version.json`, 'permanent address')
 const app = await get(`${BASE}/`)
 const script = app.body.match(/<script[^>]+src="(\/assets\/[^"]+\.js)"/)?.[1]
 const style = app.body.match(/<link[^>]+href="(\/assets\/[^"]+\.css)"/)?.[1]
-const paths = [
+if (!script) fail('/ has no /assets/*.js script tag')
+
+for (const path of [
   '/',
   '/migrate.html',
   '/version.json',
   '/some/deep/link?view=month',
   ...(script ? [script] : []),
   ...(style ? [style] : []),
-]
-if (!script) fail('/ has no /assets/*.js script tag')
-
-for (const path of paths) {
-  const { res, body } = path === '/' ? app : await get(`${BASE}${path}`)
-  if (res.status !== 200) {
-    fail(`${path} answered ${res.status}`)
-    continue
-  }
-  const before = failures
-  checkHeaders(new URL(path, BASE).pathname, res)
-  if (path === '/migrate.html' && !body.includes('Moving your planner'))
-    fail('/migrate.html is not the receiver page')
-  if (path.startsWith('/some/deep/link') && !body.includes('<div id="root">'))
-    fail('deep link does not fall back to the app')
-  if (failures === before) ok(`${path} 200 with the expected headers`)
-}
+])
+  await checkPath(path)
 
 const http = await fetch(BASE.replace(/^https:/, 'http:') + '/', { redirect: 'manual' }).catch(
   () => null,

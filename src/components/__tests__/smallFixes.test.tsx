@@ -68,7 +68,7 @@ describe('DayPopover', () => {
         onClose={() => {}}
       />,
     )
-    fireEvent.click(screen.getByRole('button', { name: 'Partial Day' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Part of the day' }))
     fireEvent.change(screen.getByLabelText('Off until'), { target: { value: '20:00' } })
     expect(screen.getByRole('dialog').textContent).not.toMatch(/-\d+h working/)
     fireEvent.click(screen.getByRole('button', { name: /Add to calendar/ }))
@@ -81,8 +81,8 @@ describe('Settings calendar export', () => {
   it('does not update the last backup date', () => {
     const ctx = provide(state())
     render(<SettingsModal onClose={() => {}} />)
-    fireEvent.click(screen.getByRole('button', { name: /^Data/ }))
-    fireEvent.click(screen.getByText('Export to calendar (.ics)'))
+    fireEvent.click(screen.getByRole('tab', { name: /^Data/ }))
+    fireEvent.click(screen.getByText('Download for your calendar'))
     expect(ctx.updateProfile).not.toHaveBeenCalledWith(
       expect.objectContaining({ lastExportDate: expect.anything() }),
     )
@@ -113,19 +113,19 @@ describe('Year-end forecast card', () => {
 describe('Upcoming payday', () => {
   // On payday catch-up records today as the last payday, and the next-payday
   // search was strictly after today.
-  it('says "Payday today" on payday', () => {
+  it('says today on payday', () => {
     provide(state({ lastPaydayDate: '2026-12-09' }))
     function Items() {
       const { infoEvents } = useUpcomingItems()
       return (
         <>
           {infoEvents.map((e) => (
-            <p key={e.key}>{e.label}</p>
+            <p key={e.key}>{`${e.label}: ${e.detail}`}</p>
           ))}
         </>
       )
     }
     render(<Items />)
-    expect(screen.getByText('Payday today')).toBeInTheDocument()
+    expect(screen.getByText('Payday: Wed, Dec 9, today')).toBeInTheDocument()
   })
 })

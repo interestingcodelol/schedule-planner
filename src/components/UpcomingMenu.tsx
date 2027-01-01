@@ -1,12 +1,7 @@
 import { getNowInZone } from '../lib/timeUtils'
-import {
-  useEffect,
-  useLayoutEffect,
-  useMemo,
-  useRef,
-  useState,
-  type ReactNode,
-} from 'react'
+import { usePhone } from '../lib/usePhone'
+import { useSheet } from '../lib/useSheet'
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { createPortal } from 'react-dom'
 import { parseISO, startOfDay } from 'date-fns'
 import { CalendarDays, Palmtree } from 'lucide-react'
@@ -31,10 +26,12 @@ type TriggerRenderArgs = {
 type Props = {
   renderTrigger?: (args: TriggerRenderArgs) => ReactNode
   align?: 'left' | 'right'
+  className?: string
 }
 
-export function UpcomingMenu({ renderTrigger, align = 'left' }: Props = {}) {
+export function UpcomingMenu({ renderTrigger, align = 'left', className = '' }: Props = {}) {
   const { state } = useAppState()
+  const phone = usePhone()
   const { sortedVacations, infoEvents } = useUpcomingItems()
   const mergedRows = useMemo<UpcomingRow[]>(() => {
     const rows: UpcomingRow[] = [
@@ -64,7 +61,7 @@ export function UpcomingMenu({ renderTrigger, align = 'left' }: Props = {}) {
     return sortedVacations.some((v) => {
       const end = parseISO(v.endDate)
       if (end < today) return false
-      // Same trip-aware impact check the row itself uses — gives the trip
+      // Same trip-aware impact check the row itself uses, gives the trip
       // credit for mid-trip accruals and the Jan 1 sick grant.
       const stateWithoutThis: AppState = {
         ...state,
@@ -75,7 +72,8 @@ export function UpcomingMenu({ renderTrigger, align = 'left' }: Props = {}) {
   }, [sortedVacations, state, todayIso])
 
   useEffect(() => {
-    if (!open) return
+    // A phone's sheet covers the page: its own backdrop closes it.
+    if (!open || phone) return
     const handleClick = (e: MouseEvent) => {
       const t = e.target as Node
       const inTrigger = triggerRef.current?.contains(t) ?? false
@@ -91,7 +89,7 @@ export function UpcomingMenu({ renderTrigger, align = 'left' }: Props = {}) {
       document.removeEventListener('mousedown', handleClick)
       document.removeEventListener('keydown', handleKey)
     }
-  }, [open])
+  }, [open, phone])
 
   useLayoutEffect(() => {
     if (!open || !triggerRef.current) return
@@ -99,10 +97,10 @@ export function UpcomingMenu({ renderTrigger, align = 'left' }: Props = {}) {
       if (!triggerRef.current) return
       const rect = triggerRef.current.getBoundingClientRect()
       const vw = window.innerWidth
-      // Effective panel width: full-bleed (vw - 1rem) below sm, 22rem above.
+      // Effective panel width: full-bleed (vw - 1rem) below sm, 24rem above.
       // Measure the live panel when available so this stays correct if the
       // width classes ever change.
-      const panelW = panelRef.current?.offsetWidth ?? (vw < 640 ? vw - 16 : 352)
+      const panelW = panelRef.current?.offsetWidth ?? (vw < 640 ? vw - 16 : 384)
       // Largest offset that still keeps the panel's far edge 8px inside the
       // viewport. On a phone the panel is nearly full-width, so this pins it
       // to the 8px gutter instead of letting it hang off the trigger's edge.
@@ -129,10 +127,11 @@ export function UpcomingMenu({ renderTrigger, align = 'left' }: Props = {}) {
   }, [open, align])
 
   const total = sortedVacations.length + infoEvents.length
-  const toggle = () => setOpen((o) => !o)
+  const close = useSheet(panelRef, phone && open, () => setOpen(false))
+  const toggle = () => (open ? close() : setOpen(true))
 
   return (
-    <div className="relative" ref={triggerRef}>
+    <div className={`relative ${className}`} ref={triggerRef}>
       {renderTrigger ? (
         renderTrigger({ open, toggle, total, hasUnaffordable })
       ) : (
@@ -148,7 +147,7 @@ export function UpcomingMenu({ renderTrigger, align = 'left' }: Props = {}) {
           `}
           title={
             hasUnaffordable
-              ? 'One or more upcoming entries are not affordable yet — click to view'
+              ? 'One or more upcoming entries are not affordable yet, click to view'
               : `View all ${total} upcoming item${total === 1 ? '' : 's'}`
           }
           aria-label="View all upcoming events"
@@ -172,60 +171,81 @@ export function UpcomingMenu({ renderTrigger, align = 'left' }: Props = {}) {
 
       {open &&
         createPortal(
-          <div
-            ref={panelRef}
-            className="fixed z-[60] rounded-xl shadow-2xl w-[calc(100vw-1rem)] sm:w-[22rem] max-w-[calc(100vw-1rem)] max-h-[70vh] overflow-y-auto scroll-panel animate-slide-up bg-white dark:bg-gray-900 border border-gray-200/80 dark:border-gray-700/60 ring-1 ring-black/5 dark:ring-white/5"
-            style={{
-              top: `${coords.top}px`,
-              ...(coords.left !== undefined ? { left: `${coords.left}px` } : {}),
-              ...(coords.right !== undefined ? { right: `${coords.right}px` } : {}),
-            }}
-            role="menu"
-          >
-            <div className="px-5 py-3 border-b border-gray-200/80 dark:border-gray-700/60 sticky top-0 bg-white dark:bg-gray-900 z-10">
-              <h3 className="text-base font-semibold">Upcoming</h3>
-            </div>
-
-            {total === 0 ? (
-              <div className="px-5 py-8 text-center">
-                <Palmtree className="w-8 h-8 text-gray-300 dark:text-gray-600 mx-auto mb-2" />
-                <p className="text-sm text-gray-400 dark:text-gray-500">No upcoming events</p>
-              </div>
-            ) : (
-              <div className="divide-y divide-gray-100 dark:divide-gray-800/60">
-                {mergedRows.map((row) =>
-                  row.kind === 'vacation' ? (
-                    <UpcomingVacationRow
-                      key={`v-${row.vacation.id}`}
-                      vacation={row.vacation}
-                      onJump={(date) => {
-                        navigateCalendarToDate(date)
-                        setOpen(false)
-                      }}
-                    />
-                  ) : (
-                    <button
-                      key={`i-${row.event.key}`}
-                      onClick={() => {
-                        navigateCalendarToDate(row.event.sortDate)
-                        setOpen(false)
-                      }}
-                      className="w-full text-left px-5 py-3.5 flex items-start gap-3 hover:bg-gray-50 dark:hover:bg-gray-800/30 transition-colors"
-                      title={`Jump to ${row.event.label}`}
-                    >
-                      <row.event.icon className={`w-4 h-4 mt-0.5 shrink-0 ${row.event.accent}`} />
-                      <div className="min-w-0">
-                        <div className="text-sm font-semibold truncate">{row.event.label}</div>
-                        <div className="text-sm text-gray-400 dark:text-gray-500">
-                          {row.event.detail}
-                        </div>
-                      </div>
-                    </button>
-                  ),
+          <>
+            {phone && (
+              <div
+                className="fixed inset-0 z-[55] bg-black/50 animate-dim touch-none"
+                onClick={close}
+              />
+            )}
+            <div
+              ref={panelRef}
+              className="fixed z-[60] shadow-2xl overflow-y-auto overscroll-contain scroll-panel bg-white dark:bg-gray-900 border border-gray-200/80 dark:border-gray-700/60 max-sm:inset-x-0 max-sm:bottom-0 max-sm:border-x-0 max-sm:border-b-0 max-sm:rounded-t-2xl max-sm:max-h-[85dvh] max-sm:pb-[env(safe-area-inset-bottom)] max-sm:animate-sheet-in sm:rounded-xl sm:w-96 sm:max-w-[calc(100vw-1rem)] sm:max-h-[70vh] sm:animate-slide-up"
+              style={
+                phone
+                  ? undefined
+                  : {
+                      top: `${coords.top}px`,
+                      ...(coords.left !== undefined ? { left: `${coords.left}px` } : {}),
+                      ...(coords.right !== undefined ? { right: `${coords.right}px` } : {}),
+                    }
+              }
+              role={phone ? 'dialog' : 'menu'}
+              aria-label="Upcoming"
+            >
+              <div className="flex items-center justify-between pl-5 pr-2 sm:pr-5 sm:py-3 border-b border-gray-200/80 dark:border-gray-700/60 sticky top-0 bg-white dark:bg-gray-900 z-10">
+                <h3 className="text-base font-semibold">Upcoming</h3>
+                {phone && (
+                  <button
+                    onClick={close}
+                    className="h-12 px-3 text-sm font-semibold text-blue-600 dark:text-blue-400"
+                  >
+                    Done
+                  </button>
                 )}
               </div>
-            )}
-          </div>,
+
+              {total === 0 ? (
+                <div className="px-5 py-8 text-center">
+                  <Palmtree className="w-8 h-8 text-gray-300 dark:text-gray-600 mx-auto mb-2" />
+                  <p className="text-sm text-gray-400 dark:text-gray-500">No upcoming events</p>
+                </div>
+              ) : (
+                <div className="divide-y divide-gray-100 dark:divide-gray-800/60">
+                  {mergedRows.map((row) =>
+                    row.kind === 'vacation' ? (
+                      <UpcomingVacationRow
+                        key={`v-${row.vacation.id}`}
+                        vacation={row.vacation}
+                        onJump={(date) => {
+                          navigateCalendarToDate(date)
+                          setOpen(false)
+                        }}
+                      />
+                    ) : (
+                      <button
+                        key={`i-${row.event.key}`}
+                        onClick={() => {
+                          navigateCalendarToDate(row.event.sortDate)
+                          setOpen(false)
+                        }}
+                        className="w-full text-left px-5 py-3 flex items-start gap-3 hover:bg-gray-50 dark:hover:bg-gray-800/30 transition-colors"
+                        title={`Jump to ${row.event.label}`}
+                      >
+                        <row.event.icon className={`w-5 h-5 shrink-0 ${row.event.accent}`} />
+                        <div className="min-w-0">
+                          <div className="text-sm font-semibold truncate">{row.event.label}</div>
+                          <div className="text-sm text-gray-500 dark:text-gray-400">
+                            {row.event.detail}
+                          </div>
+                        </div>
+                      </button>
+                    ),
+                  )}
+                </div>
+              )}
+            </div>
+          </>,
           document.body,
         )}
     </div>

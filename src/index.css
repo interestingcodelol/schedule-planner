@@ -44,58 +44,15 @@ body {
   display: none;
 }
 
-/* Fades the edge of a sideways-scrolling row that has more content beyond it
- * (the component sets data-more-before / data-more-after). Wrapping rows never
- * overflow, so they never get the attributes or the fade. No fade while the
- * row has keyboard focus: the mask would clip the focus ring drawn outside it. */
-.scroll-fade-x:not(:focus-visible)[data-more-after] {
-  mask-image: linear-gradient(to right, #000 calc(100% - 2.5rem), transparent);
-}
-.scroll-fade-x:not(:focus-visible)[data-more-before] {
-  mask-image: linear-gradient(to right, transparent, #000 2.5rem);
-}
-.scroll-fade-x:not(:focus-visible)[data-more-before][data-more-after] {
-  mask-image: linear-gradient(
-    to right,
-    transparent,
-    #000 2.5rem,
-    #000 calc(100% - 2.5rem),
-    transparent
-  );
-}
-
 /* Glass card effect */
 .glass-card {
   @apply bg-white/80 dark:bg-gray-900/60 backdrop-blur-xl border border-gray-200/60 dark:border-gray-700/40 transition-shadow duration-200;
 }
 
-/* Smooth focus rings everywhere */
-*:focus-visible {
+/* Smooth focus rings everywhere, but not around a whole panel that only takes
+ * the focus so that a screen reader starts there. */
+*:focus-visible:not([tabindex='-1']) {
   @apply outline-none ring-2 ring-blue-500/50 ring-offset-1 ring-offset-transparent;
-}
-
-/* Gradient text */
-.gradient-text {
-  @apply bg-clip-text text-transparent bg-gradient-to-r from-blue-400 to-cyan-400;
-}
-
-/* Subtle glow */
-.glow-blue {
-  box-shadow:
-    0 0 20px rgba(59, 130, 246, 0.15),
-    0 0 40px rgba(59, 130, 246, 0.05);
-}
-
-.glow-teal {
-  box-shadow: 0 0 20px rgba(20, 184, 166, 0.15);
-}
-
-.glow-green {
-  box-shadow: 0 0 20px rgba(34, 197, 94, 0.15);
-}
-
-.glow-amber {
-  box-shadow: 0 0 20px rgba(245, 158, 11, 0.15);
 }
 
 /* Custom number input — hide native spinners */
@@ -137,6 +94,22 @@ input[type='date'] {
     transform: translateY(0);
     opacity: 1;
   }
+}
+@keyframes sheet-in {
+  from {
+    transform: translateY(100%);
+  }
+}
+@keyframes dim {
+  from {
+    opacity: 0;
+  }
+}
+.animate-dim {
+  animation: dim 0.2s ease-out;
+}
+.animate-sheet-in {
+  animation: sheet-in 0.26s cubic-bezier(0.32, 0.72, 0, 1);
 }
 @keyframes fade-in {
   from {
@@ -193,6 +166,11 @@ input[type='date'] {
   overflow-y: auto;
   scrollbar-width: thin;
   scrollbar-color: #374151 transparent;
+}
+@media (max-width: 639px) {
+  .scroll-panel {
+    scrollbar-width: none;
+  }
 }
 .scroll-panel::-webkit-scrollbar {
   width: 4px;
@@ -263,7 +241,7 @@ input[type='date'] {
     padding-block: 0.5rem;
   }
   .planner-form {
-    padding-block: 0.5rem;
+    padding-block-start: 0.5rem;
   }
   .planner-form > :not(:last-child) {
     margin-block-end: 0.5rem;
@@ -271,11 +249,6 @@ input[type='date'] {
   .planner-form input,
   .planner-form select {
     padding-block: 0.375rem;
-  }
-  /* This empty hint repeats the instruction above the inputs. Results and
-   * the Add to calendar action always retain their natural height. */
-  .planner-empty-preview {
-    display: none;
   }
 }
 
@@ -294,12 +267,57 @@ input[type='date'] {
   [data-tour='calendar'] > div > div:first-child {
     padding-block: 0.5rem;
   }
-  .forecast-header {
-    padding-top: 0.5rem;
-    padding-bottom: 0.25rem;
+}
+
+/* Messages sit above the phone's bar. */
+.toast {
+  bottom: calc(4.5rem + env(safe-area-inset-bottom));
+}
+@media (width >= 40rem) {
+  .toast {
+    bottom: 1.25rem;
   }
-  .forecast-footer {
-    padding-top: 0.25rem;
-    padding-bottom: 0.5rem;
+}
+
+/* Sideways along the chart is the chart's, up and down still moves the page. */
+.glide {
+  touch-action: pan-y pinch-zoom;
+  -webkit-tap-highlight-color: transparent;
+  cursor: crosshair;
+}
+.sliding * {
+  -webkit-user-select: none !important;
+  user-select: none !important;
+  -webkit-touch-callout: none;
+}
+
+/* Smaller than this and an iPhone zooms the whole page when someone types. */
+@media (width < 40rem) {
+  input:not([type='checkbox']),
+  select,
+  textarea {
+    font-size: 1rem !important;
+  }
+}
+
+/* What the tour points at keeps some air above it. */
+[data-tour] {
+  scroll-margin-top: 1rem;
+}
+
+/* A phone's month follows a finger sideways (useMonthSwipe). The names of the
+ * days stay where they are. */
+@media (width < 40rem) {
+  .month-days {
+    touch-action: pan-y pinch-zoom;
+    overflow: hidden;
+  }
+  .month-days > :nth-child(n + 8) {
+    transform: translateX(var(--days-x, 0));
+    /* Faint days stay faint while the month moves. */
+    opacity: calc(var(--own, 1) * var(--days-seen, 1));
+    transition:
+      transform var(--days-ms, 0ms) ease-out,
+      opacity var(--days-ms, 0ms) ease-out;
   }
 }

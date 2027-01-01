@@ -60,8 +60,9 @@ describe('Upcoming row', () => {
   // cancel them, so keyboard users couldn't Delete, Lock or edit.
   it('leaves Enter and Space on its buttons alone', () => {
     const { onJump } = renderRow()
-    for (const title of ['Delete', 'Lock', 'Edit dates']) {
-      const button = screen.getByTitle(title)
+    fireEvent.click(screen.getByText('Edit'))
+    for (const name of ['Delete', 'Lock', 'Save']) {
+      const button = screen.getByText(name)
       expect(fireEvent.keyDown(button, { key: 'Enter' })).toBe(true) // not cancelled
       expect(fireEvent.keyDown(button, { key: ' ' })).toBe(true)
     }
@@ -78,21 +79,21 @@ describe('Upcoming row', () => {
   // recorded against the balance.
   it('refuses to move a plan into the past', () => {
     const { ctx } = renderRow()
-    fireEvent.click(screen.getByTitle('Edit dates'))
+    fireEvent.click(screen.getByText('Edit'))
     const [start, end] = document.querySelectorAll<HTMLInputElement>('input[type="date"]')
     fireEvent.change(start, { target: { value: '2026-09-01' } })
     fireEvent.change(end, { target: { value: '2026-09-02' } })
-    fireEvent.click(screen.getByText('Save dates'))
+    fireEvent.click(screen.getByText('Save'))
     expect(ctx.updateVacation).not.toHaveBeenCalled()
     expect(screen.getByText(/Choose today or a future date/)).toBeTruthy()
   })
 
   it('lets a trip already under way change its end date', () => {
     const { ctx } = renderRow({ ...trip, startDate: '2026-09-28', endDate: '2026-09-30' })
-    fireEvent.click(screen.getByTitle('Edit dates'))
+    fireEvent.click(screen.getByText('Edit'))
     const [, end] = document.querySelectorAll<HTMLInputElement>('input[type="date"]')
     fireEvent.change(end, { target: { value: '2026-10-02' } })
-    fireEvent.click(screen.getByText('Save dates'))
+    fireEvent.click(screen.getByText('Save'))
     expect(ctx.updateVacation).toHaveBeenCalledWith('t1', {
       startDate: '2026-09-28',
       endDate: '2026-10-02',
@@ -103,15 +104,15 @@ describe('Upcoming row', () => {
   // recorded day could not be refunded without deleting the whole trip.
   it('lets a trip under way end early, but not gain days before today', () => {
     const { ctx } = renderRow({ ...trip, startDate: '2026-09-25', endDate: '2026-10-02' })
-    fireEvent.click(screen.getByTitle('Edit dates'))
+    fireEvent.click(screen.getByText('Edit'))
     const [start, end] = document.querySelectorAll<HTMLInputElement>('input[type="date"]')
     fireEvent.change(start, { target: { value: '2026-09-24' } })
-    fireEvent.click(screen.getByText('Save dates'))
+    fireEvent.click(screen.getByText('Save'))
     expect(ctx.updateVacation).not.toHaveBeenCalled()
     expect(screen.getByText(/Choose today or a future date/)).toBeTruthy()
     fireEvent.change(start, { target: { value: '2026-09-28' } })
     fireEvent.change(end, { target: { value: '2026-09-28' } })
-    fireEvent.click(screen.getByText('Save dates'))
+    fireEvent.click(screen.getByText('Save'))
     expect(ctx.updateVacation).toHaveBeenCalledWith('t1', { startDate: '2026-09-28', endDate: '2026-09-28' })
   })
 })
