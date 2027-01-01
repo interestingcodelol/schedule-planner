@@ -99,7 +99,8 @@ describe('Upcoming on a phone', () => {
     await later(60)
     fireEvent.touchMove(sheet, finger(121))
     fireEvent.touchEnd(sheet)
-    expect(sheet.style.transform).toBe('translateY(0)')
+    // jsdom writes 0 as 0px since version 31, like browsers do.
+    expect(sheet.style.transform).toMatch(/^translateY\(0(px)?\)$/)
 
     fireEvent.touchStart(sheet, finger(100))
     fireEvent.touchMove(sheet, finger(110))
