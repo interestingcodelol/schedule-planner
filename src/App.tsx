@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { Suspense, lazy, useCallback, useEffect, useRef, useState } from 'react'
 import type { AppState, BankHoursEntry, PlannedVacation } from './lib/types'
 import {
   loadStateAsync,
@@ -16,18 +16,26 @@ import {
 } from './lib/storage'
 import { SetupWizard } from './components/SetupWizard'
 import { Dashboard } from './components/Dashboard'
+import { markNewLookKnown } from './lib/look'
 import { UpdateBanner } from './components/UpdateBanner'
 import { AppContext } from './context'
+import { dateRange } from './lib/answer'
 import { catchUpState, summarizeCatchUp } from './lib/catchUp'
 import { showToast } from './lib/toastBus'
 import { getNowInZone } from './lib/timeUtils'
 import { migrateState } from './lib/migrate'
 import { applyDebit, applyRefund, applyBreakdownRefund } from './lib/balances'
-import { unbookPlannedEntry, unbookPlannedDates, preparePlannedEdit } from './lib/plannedLedger'
+import { unbookPlannedEntry, unbookPlannedDates, editPlanned } from './lib/plannedLedger'
 import { planAddition } from './lib/plannedMerge'
 import { bankPayoutDates, countWorkDays, payoutsSettledThrough } from './lib/projection'
 import { addDays, format, parseISO } from 'date-fns'
 import { showMoveNoticeOnce } from './migration/moveNotice'
+import { noteBalanceEdit } from './linking/ledger'
+import { LazyPanelBoundary } from './components/LazyPanelBoundary'
+import { LINKING, LinkingContext, useLinking } from './linking/useLinking'
+
+// Only for the moment a device is linked.
+const JoinScreen = lazy(() => import('./linking/JoinScreen').then((m) => ({ default: m.JoinScreen })))
 
 const CATCH_UP_HISTORY_LIMIT = 50
 const r2 = (n: number) => Math.round(n * 100) / 100
@@ -553,7 +561,9 @@ export default function App() {
             nextProfile.payoutsSettledThrough = format(addDays(parseISO(zonedToday), -1), 'yyyy-MM-dd')
           }
         }
-        return keepIfLoadable(prev, { ...prev.state, profile: nextProfile })
+        // Linked devices add their changes up; a typed balance has to be told
+        // apart from paydays for that.
+        return keepIfLoadable(prev, noteBalanceEdit(prev.state, { ...prev.state, profile: nextProfile }))
       })
     },
     [],
@@ -581,7 +591,7 @@ export default function App() {
         const { locked } = plan
         setTimeout(() => {
           showToast({
-            message: `Not added: it overlaps your locked time off ${locked.startDate} to ${locked.endDate}. Unlock that entry first to change it.`,
+            message: `Not added: ${dateRange(locked.startDate, locked.endDate)} is locked. Unlock it first to change it.`,
             duration: 8000,
           })
         }, 0)
@@ -593,9 +603,7 @@ export default function App() {
         setTimeout(() => {
           showToast({
             message:
-              n === 1
-                ? `Merged with overlapping entry → ${startDate} to ${endDate}`
-                : `Merged with ${n} overlapping entries → ${startDate} to ${endDate}`,
+              `Joined with ${n === 1 ? 'the time off' : `${n} plans`} already there: ${dateRange(startDate, endDate)}`,
             duration: 6000,
           })
         }, 0)
@@ -710,7 +718,7 @@ export default function App() {
       const effectiveTotal = entry.actualHoursUsed ?? (entry.hoursPerDay ?? prev.state.policy.hoursPerWorkDay) * countWorkDays(parseISO(entry.startDate), parseISO(entry.endDate), prev.state.policy)
       if (r2(actualHoursUsed) === r2(effectiveTotal)) return prev
       if (entry.kind !== 'logged_past') {
-        const base = preparePlannedEdit(prev.state, id, {actualHoursUsed})
+        const base = editPlanned(prev.state, id, {actualHoursUsed})
         const newEntries = base.plannedVacations.map((v) =>
           v.id === id ? { ...v, actualHoursUsed } : v,
         )
@@ -740,7 +748,15 @@ export default function App() {
           currentBankHours: r2(refunded.bank),
         },
       }
-      const debited = applyDebit(refundedState, actualHoursUsed, entry.hourSource || 'sick')
+      // A sick day that borrowed vacation gives the vacation back first.
+      const borrowed = entry.hourSource === 'sick' && (entry.debitedFrom?.vacation ?? 0) > 0
+      const own = Math.min(actualHoursUsed, entry.debitedFrom?.sick ?? 0)
+      const debited = borrowed
+        ? {
+            drawn: { sick: own, vacation: r2(actualHoursUsed - own), bank: 0 },
+            balances: { sick: refunded.sick - own, vacation: refunded.vacation - (actualHoursUsed - own), bank: refunded.bank },
+          }
+        : applyDebit(refundedState, actualHoursUsed, entry.hourSource || 'sick')
       const newEntries = prev.state.plannedVacations.map((v) =>
         v.id === id ? { ...v, actualHoursUsed, debitedFrom: debited.drawn, appliedDeductions: undefined } : v,
       )
@@ -764,16 +780,7 @@ export default function App() {
     (id: string, updates: Partial<PlannedVacation>) => {
       setAppData((prev) => {
         if (!prev.state) return prev
-        const base = preparePlannedEdit(prev.state, id, updates)
-        return {
-          ...prev,
-          state: {
-            ...base,
-            plannedVacations: base.plannedVacations.map((v) =>
-              v.id === id ? { ...v, ...updates } : v,
-            ),
-          },
-        }
+        return { ...prev, state: editPlanned(prev.state, id, updates) }
       })
     },
     [],
@@ -876,16 +883,33 @@ export default function App() {
 
   const handleSetupComplete = useCallback(
     (newState: AppState, demo: boolean) => {
+      // They never saw the old look, so nothing moved for them.
+      markNewLookKnown()
       setAppData({ state: newState, isDemo: demo })
       if (!holdingRef.current) saveState(newState)
     },
     [],
   )
 
+  const swapPlan = useCallback((from: AppState | null, to: AppState) => {
+    setAppData((prev) => (prev.state === from ? { state: to, isDemo: to.profile.displayName === 'Demo User' } : prev))
+  }, [])
+  const editPlan = useCallback((change: (s: AppState) => AppState) => {
+    setAppData((prev) => (prev.state ? { ...prev, state: change(prev.state) } : prev))
+  }, [])
+  // After the saving effects above: it waits until they stored a merged plan.
+  const linking = useLinking({ state, ready: hydration === 'ready', swap: swapPlan, edit: editPlan })
+
+  const join = (plan: AppState | null) => linking.joining && (
+    <LazyPanelBoundary onDismiss={() => linking.setJoining(null)}>
+      <Suspense fallback={null}><JoinScreen state={plan} /></Suspense>
+    </LazyPanelBoundary>
+  )
+
   const recovery = unsavedDownload && (
-    <div className="rounded-lg bg-slate-900 p-3 text-sm text-slate-100" role="status">
+    <div className="rounded-lg bg-white dark:bg-gray-900 p-3 text-sm text-gray-900 dark:text-gray-100" role="status">
       Recent edits may be missing from your saved planner.{' '}
-      <button className="min-h-11 font-medium underline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-cyan-300"
+      <button className="min-h-11 font-medium underline "
         onClick={() => downloadPlanner(unsavedDownload, 'unsaved-changes')}>Download unsaved changes</button>
     </div>
   )
@@ -894,24 +918,30 @@ export default function App() {
   // have been checked. A failed read must never look like a new account.
   if (hydration === 'loading' || hydration === 'error') {
     return (
-      <main className="min-h-screen flex items-center justify-center p-6 bg-slate-950 text-slate-100">
+      <main className="min-h-screen flex items-center justify-center p-6 bg-gray-50 dark:bg-[#0a0b0f] text-gray-900 dark:text-gray-100">
         {/* While loading, the card fades in only after a short delay: most
             planners open well within it, and a card that flashes for a moment
             reads as a slow start. It is in the DOM (and announced) at once. */}
-        <section className={`max-w-md rounded-xl border border-slate-700 bg-slate-900 p-6${hydration === 'loading' ? ' reveal-after-delay' : ''}`} aria-live="polite">
+        <section className={`max-w-md rounded-xl border border-gray-200 dark:border-gray-700/40 bg-white dark:bg-gray-900/60 p-6${hydration === 'loading' ? ' reveal-after-delay' : ''}`} aria-live="polite">
           <h1 className="text-xl font-semibold">{hydration === 'loading' ? 'Loading your saved planner' : 'Your saved planner needs attention'}</h1>
-          <p className="mt-3 text-sm leading-relaxed text-slate-300">
+          <p className="mt-3 text-sm leading-relaxed text-gray-600 dark:text-gray-300">
             {hydration === 'loading' ? 'Checking both saved copies before opening your planner.' : `We couldn’t safely open your saved data. Your existing records have been left in place. ${hydrationError}`}
           </p>
           {recovery}
-          {hydration === 'error' && <button className="mt-5 rounded-lg bg-cyan-700 px-4 py-2 font-medium focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-cyan-300" onClick={() => { setAppData({ state: null, isDemo: false }); setHydration('loading'); setHydrationAttempt(n => n + 1) }}>Try again</button>}
+          {hydration === 'error' && <button className="mt-5 rounded-lg bg-blue-600 px-4 py-2 font-medium " onClick={() => { setAppData({ state: null, isDemo: false }); setHydration('loading'); setHydrationAttempt(n => n + 1) }}>Try again</button>}
         </section>
       </main>
     )
   }
 
   if (!state) {
-    return <>{recovery}<SetupWizard onComplete={handleSetupComplete} onRestore={handleWelcomeRestore} /></>
+    return (
+      <LinkingContext.Provider value={LINKING ? linking : null}>
+        {recovery}
+        <SetupWizard onComplete={handleSetupComplete} onRestore={handleWelcomeRestore} />
+        {join(null)}
+      </LinkingContext.Provider>
+    )
   }
 
   return (
@@ -936,11 +966,14 @@ export default function App() {
         resetToSetup,
       }}
     >
-      <div className="min-h-screen flex flex-col">
-        <UpdateBanner />
-        {recovery}
-        <Dashboard />
-      </div>
+      <LinkingContext.Provider value={LINKING ? linking : null}>
+        <div className="min-h-screen flex flex-col">
+          <UpdateBanner />
+          {recovery}
+          <Dashboard />
+        </div>
+        {join(isDemo ? null : state)}
+      </LinkingContext.Provider>
     </AppContext.Provider>
   )
 }

@@ -90,8 +90,9 @@ describe('Time Off Planner with time off already planned', () => {
     }
     mount(fixture([existing]))
     pick('2026-10-19', '2026-10-23') // Mon–Fri; Mon–Tue already planned
-    expect(screen.getByText('Needed').parentElement).toHaveTextContent('24 hrs')
-    expect(screen.getByText(/Adding merges them into one entry/)).toBeInTheDocument()
+    expect(
+      screen.getByText(/It joins with Oct\s19 to 20, which is planned already, so 24 hours are new/),
+    ).toBeInTheDocument()
   })
 })
 

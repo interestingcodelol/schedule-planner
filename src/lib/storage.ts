@@ -10,6 +10,7 @@ const LAST_EXPORT_KEY = 'schedule-planner-last-export'
  *  upgrade logic) so the constant lives in one place. */
 export const CURRENT_VERSION = 2
 const BACKUP_TYPE = 'schedule-planner-backup'
+const BEFORE_KEY = 'schedule-planner-before-new-look'
 
 /** The browser may still contain data, so setup must not overwrite it. A retry
  * can recover from transient storage errors without committing a migration. */
@@ -32,8 +33,8 @@ function warnStorageFailure(reason: 'quota' | 'unavailable'): void {
     showToast({
       message:
         reason === 'quota'
-          ? 'Browser storage full — recent changes may not be saved. Export a backup or free up space.'
-          : 'Browser storage unavailable — changes will not persist (private/incognito mode?).',
+          ? 'Browser storage is full. Recent changes may not be saved. Export a backup or free up space.'
+          : 'Browser storage is off, so changes won’t be kept (a private window?).',
       duration: 8000,
     })
   }, 0)
@@ -112,6 +113,7 @@ export function clearState(): void {
   try {
     localStorage.setItem(MIGRATION_KEY, 'true')
     localStorage.removeItem(STORAGE_KEY)
+    localStorage.removeItem(BEFORE_KEY)
     for (const key of LEGACY_STORAGE_KEYS) localStorage.removeItem(key)
   } catch {
     warnStorageFailure('unavailable')
@@ -447,8 +449,37 @@ export function getLastExportTimestamp(): string | null {
   }
 }
 
+/** Set the saved plan aside once, byte for byte, before the new look can change
+ *  anything in it. It stays out of the way of every normal save. */
+export function keepPlanBeforeNewLook(): void {
+  try {
+    const raw = localStorage.getItem(STORAGE_KEY)
+    if (raw && localStorage.getItem(BEFORE_KEY) === null) localStorage.setItem(BEFORE_KEY, raw)
+  } catch { /* storage is full or off: the plan itself is untouched */ }
+}
+
+/** The plan as it was before the new look, for a file. Null when there is none. */
+export function planBeforeNewLook(): AppState | null {
+  const raw = readLocal(BEFORE_KEY)
+  if (!raw) return null
+  try {
+    const parsed: unknown = JSON.parse(raw)
+    return isPlausibleAppState(parsed) ? parsed : null
+  } catch {
+    return null
+  }
+}
+
+export function savePlanBeforeNewLook(state: AppState): void {
+  download(state, 'schedule-planner-before-new-look.json')
+}
+
 export function exportState(state: AppState): void {
-  const filename = backupFilename()
+  download(state, backupFilename())
+  markExported()
+}
+
+function download(state: AppState, filename: string): void {
   const blob = new Blob([buildBackupJson(state)], { type: 'application/json' })
   const url = URL.createObjectURL(blob)
   const a = document.createElement('a')
@@ -456,7 +487,6 @@ export function exportState(state: AppState): void {
   a.download = filename
   a.click()
   URL.revokeObjectURL(url)
-  markExported()
 }
 
 /** Result of attempting to parse a pasted/uploaded backup. */
@@ -473,7 +503,7 @@ export type ParsedBackup =
 export function parseImportedBackup(raw: string): ParsedBackup {
   const trimmed = raw.trim()
   if (!trimmed) {
-    return { ok: false, error: 'Nothing to import — paste or choose a backup file first.' }
+    return { ok: false, error: 'Nothing to restore yet. Paste or choose a backup file first.' }
   }
 
   let parsed: unknown
@@ -489,7 +519,7 @@ export function parseImportedBackup(raw: string): ParsedBackup {
   if (typeof parsed !== 'object' || parsed === null || Array.isArray(parsed)) {
     return {
       ok: false,
-      error: "This doesn't look like a Schedule Planner backup — expected a JSON object.",
+      error: "This doesn't look like a Schedule Planner backup.",
     }
   }
 
@@ -526,7 +556,7 @@ export function parseImportedBackup(raw: string): ParsedBackup {
     }
     return {
       ok: false,
-      error: `This doesn't look like a Schedule Planner backup — ${detail}.`,
+      error: `This doesn't look like a Schedule Planner backup: ${detail}.`,
     }
   }
 
@@ -541,9 +571,9 @@ export function describeRestoredBackup(state: AppState): string {
   let asOf = ''
   const parsed = /^\d{4}-\d{2}-\d{2}$/.test(syncIso) ? new Date(`${syncIso}T00:00:00`) : null
   if (parsed && !isNaN(parsed.getTime())) {
-    asOf = ` · balances as of ${parsed.toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' })}`
+    asOf = `, with your hours of ${parsed.toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' })}`
   }
-  return `Restored — ${vacationCount} planned vacation${vacationCount === 1 ? '' : 's'}${asOf}`
+  return `Restored ${vacationCount} planned trip${vacationCount === 1 ? '' : 's'}${asOf}`
 }
 
 export function validateImportedState(data: unknown): data is AppState {

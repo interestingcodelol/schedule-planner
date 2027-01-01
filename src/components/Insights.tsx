@@ -1,5 +1,5 @@
 import { getNowInZone } from '../lib/timeUtils'
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { useMemo } from 'react'
 import {
   addDays,
   addMonths,
@@ -15,6 +15,7 @@ import {
   startOfYear,
 } from 'date-fns'
 import { Lightbulb } from 'lucide-react'
+import { BackupNag } from './BackupNag'
 import { useAppState } from '../context'
 import {
   projectBalance,
@@ -78,14 +79,14 @@ export function Insights() {
 
     if (carryover.cap !== null && carryover.projectedPayout > 0) {
       pool.push({
-        text: `Projected to exceed the ${Math.round(carryover.cap)}h carry-over cap by **${fmt(carryover.projectedPayout)} hrs** — excess is paid out ${carryover.payoutDate ? `on ${format(carryover.payoutDate, 'MMM d, yyyy')}` : 'on the first pay date after the carry-over date'}`,
+        text: `Projected to exceed the ${Math.round(carryover.cap)}h carry-over cap by **${fmt(carryover.projectedPayout)} hrs**, paid out ${carryover.payoutDate ? `on ${format(carryover.payoutDate, 'MMM d, yyyy')}` : 'on the first pay date after the carry-over date'}`,
         type: 'warning',
       })
     }
 
     if (sickOutlook.projectedForfeit > 0) {
       pool.push({
-        text: `Projected to forfeit **${fmt(sickOutlook.projectedForfeit)} hrs** of sick leave on ${format(sickOutlook.forfeitDate, 'MMM d, yyyy')} — over the ${Math.round(sickOutlook.carryoverCap ?? 0)}h carry-over limit; sick time isn't paid out`,
+        text: `Projected to forfeit **${fmt(sickOutlook.projectedForfeit)} hrs** of sick leave on ${format(sickOutlook.forfeitDate, 'MMM d, yyyy')}, over the ${Math.round(sickOutlook.carryoverCap ?? 0)}h carry-over limit; sick time isn't paid out`,
         type: 'warning',
       })
     }
@@ -94,7 +95,7 @@ export function Insights() {
       pool.push({
         text:
           projectedShortfall > 0
-            ? `Your planned time off exceeds your projected hours by **${fmt(projectedShortfall)} hrs** — you'll be short`
+            ? `Your planned time off exceeds your projected hours by **${fmt(projectedShortfall)} hrs**, so you'll be short`
             : `Your planned time off accounts for **nearly all** of your available hours`,
         type: 'warning',
       })
@@ -181,7 +182,7 @@ export function Insights() {
         const ytdAccrual = periodsSoFar * tier.hoursPerPayPeriod
         if (yearPct < 5 || ytdAccrual < 1) return null
         return {
-          text: `${yearPct}% through the year — you've accrued **~${fmt(ytdAccrual)} vacation hrs** so far`,
+          text: `${yearPct}% through the year, you've accrued **~${fmt(ytdAccrual)} vacation hrs** so far`,
           type: 'info',
         }
       })(),
@@ -205,7 +206,7 @@ export function Insights() {
 
     const monthlyAccrual = (tier.hoursPerPayPeriod * 30) / state.policy.payPeriodLengthDays
     pool.push({
-      text: `You earn **~${fmt(monthlyAccrual)} hrs/month** — that's about ${fmt(monthlyAccrual / hoursPerDay)} days of time off per month`,
+      text: `You earn **~${fmt(monthlyAccrual)} hrs/month**, about ${fmt(monthlyAccrual / hoursPerDay)} days of time off per month`,
       type: 'info',
     })
 
@@ -261,7 +262,7 @@ export function Insights() {
         const utilPct = Math.round((usedAndScheduledHrs / annualAccrual) * 100)
         if (utilPct < 1) return null
         return {
-          text: `You've used **${utilPct}%** of your annual PTO (${fmt(usedAndScheduledHrs)} of ${fmt(annualAccrual)} hrs) — year is ${yearPct}% done`,
+          text: `You've used **${utilPct}%** of your annual PTO (${fmt(usedAndScheduledHrs)} of ${fmt(annualAccrual)} hrs), and the year is ${yearPct}% done`,
           type: 'info',
         }
       })(),
@@ -269,31 +270,6 @@ export function Insights() {
 
     return pool.filter((x): x is Insight => x !== null).slice(0, 4)
   }, [state])
-
-  // On wide screens the tips sit on one row that scrolls sideways with no
-  // scrollbar. Fading whichever edge has more tips beyond it shows that the
-  // row continues, instead of a tip simply ending mid-word at the card edge.
-  const scrollerRef = useRef<HTMLDivElement>(null)
-  const [edges, setEdges] = useState({ before: false, after: false })
-  useEffect(() => {
-    const el = scrollerRef.current
-    if (!el) return
-    const update = () => {
-      const before = el.scrollLeft > 1
-      const after = el.scrollLeft + el.clientWidth < el.scrollWidth - 1
-      setEdges((prev) =>
-        prev.before === before && prev.after === after ? prev : { before, after },
-      )
-    }
-    update()
-    el.addEventListener('scroll', update, { passive: true })
-    const observer = typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(update)
-    observer?.observe(el)
-    return () => {
-      el.removeEventListener('scroll', update)
-      observer?.disconnect()
-    }
-  }, [insights])
 
   if (insights.length === 0) return null
 
@@ -315,26 +291,17 @@ export function Insights() {
   return (
     <section
       aria-label="Planning insights"
-      className="glass-card rounded-xl px-3 py-1.5 sm:px-4 flex items-center gap-2 sm:gap-3"
+      className="glass-card rounded-xl px-3 py-1.5 sm:px-4 flex items-start lg:items-center gap-2 sm:gap-3"
     >
       <Lightbulb className="w-4 h-4 text-amber-500 shrink-0" />
-      {/* Responsive, scrollbar-free at every width:
-       *  - Mobile/tablet: wraps into a tidy multi-line block (no horizontal
-       *    scroll, so no scrollbar) — text wraps so nothing overflows.
-       *  - lg+: a single row; if the tips don't all fit they scroll
-       *    horizontally with the scrollbar hidden (never grows to two rows). */}
-      <div
-        ref={scrollerRef}
-        tabIndex={0}
-        aria-label="Planning insight messages"
-        data-more-before={edges.before || undefined}
-        data-more-after={edges.after || undefined}
-        className="scroll-fade-x flex flex-wrap lg:flex-nowrap items-start lg:items-center gap-x-4 sm:gap-x-6 gap-y-1.5 lg:overflow-x-auto no-scrollbar flex-1 min-w-0"
-      >
+      {/* One row on a computer: what doesn't fit whole falls on a second row,
+          which is not shown. */}
+      <div className="flex flex-wrap items-start gap-x-4 sm:gap-x-6 gap-y-1.5 lg:h-5 lg:overflow-hidden flex-1 min-w-0">
+        <BackupNag />
         {insights.map((insight, i) => (
           <div
             key={i}
-            className="flex items-start lg:items-center gap-1.5 min-w-0 max-w-full lg:max-w-none lg:shrink-0 whitespace-normal lg:whitespace-nowrap"
+            className="flex items-start lg:items-center gap-1.5 lg:h-5 min-w-0 max-w-full"
           >
             <span
               className={`w-1.5 h-1.5 sm:w-2 sm:h-2 mt-1 lg:mt-0 rounded-full shrink-0 ${dotMap[insight.type]}`}

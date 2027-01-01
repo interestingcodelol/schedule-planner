@@ -1,5 +1,4 @@
 import { Component, type ReactNode } from 'react'
-import { AlertTriangle } from 'lucide-react'
 import { loadState, buildBackupJson, backupFilename, markExported } from '../lib/storage'
 
 type Props = { children: ReactNode }
@@ -53,31 +52,23 @@ export class ErrorBoundary extends Component<Props, State> {
     })()
 
     return (
-      <div className="min-h-screen flex items-center justify-center p-6 bg-gray-50 dark:bg-gray-950">
-        <div className="glass-card rounded-2xl max-w-md w-full p-6 text-center">
-          <div className="flex justify-center mb-3">
-            <div className="w-12 h-12 rounded-full bg-amber-500/10 flex items-center justify-center">
-              <AlertTriangle className="w-6 h-6 text-amber-500" />
-            </div>
-          </div>
-          <h1 className="text-lg font-bold text-gray-800 dark:text-gray-100">
-            Something went wrong
-          </h1>
-          <p className="text-sm text-gray-500 dark:text-gray-400 mt-2 leading-snug">
-            The app hit an unexpected error. Your data is still saved on this
-            device. Download a backup first, then reload.
+      <div className="min-h-dvh flex items-center justify-center p-5">
+        <div className="max-w-md w-full">
+          <h1 className="font-semibold text-2xl">Something went wrong</h1>
+          <p className="text-base text-gray-500 dark:text-gray-400 mt-2 leading-relaxed">
+            Your plan is still saved on this device. Download a backup first, then reload.
           </p>
           <div className="flex flex-col sm:flex-row gap-2 mt-5">
             <button
               onClick={this.handleExport}
               disabled={!hasBackup}
-              className="flex-1 px-4 py-2 rounded-lg text-sm font-semibold bg-blue-600 text-white hover:bg-blue-500 transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
+              className="flex-1 px-4 py-2 min-h-13 rounded-xl text-base font-semibold bg-blue-600 hover:bg-blue-500 text-white disabled:opacity-50 disabled:cursor-not-allowed"
             >
               Download backup
             </button>
             <button
               onClick={() => window.location.reload()}
-              className="flex-1 px-4 py-2 rounded-lg text-sm font-semibold bg-gray-200 dark:bg-gray-800 text-gray-800 dark:text-gray-100 hover:bg-gray-300 dark:hover:bg-gray-700 transition-colors"
+              className="flex-1 px-4 py-2 min-h-13 rounded-xl text-base font-semibold border border-gray-200 dark:border-gray-700/60"
             >
               Reload
             </button>

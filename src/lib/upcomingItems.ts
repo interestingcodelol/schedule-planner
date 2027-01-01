@@ -1,16 +1,10 @@
 import { useMemo } from 'react'
-import {
-  addDays,
-  differenceInDays,
-  format,
-  isBefore,
-  parseISO,
-  startOfDay,
-} from 'date-fns'
-import { Gift, TrendingUp } from 'lucide-react'
+import { addDays, differenceInDays, format, isBefore, parseISO, startOfDay } from 'date-fns'
+import { Banknote, Gift, TrendingUp } from 'lucide-react'
 import type { ElementType } from 'react'
 import { useAppState } from '../context'
-import { firstPaydayOnOrAfter } from './projection'
+import { daysAway } from './nextTimeOff'
+import { firstPaydayOnOrAfter, getCarryoverOutlook } from './projection'
 import { getNowInZone } from './timeUtils'
 import { computeHolidayDates, getHolidayName } from './holidays'
 import type { AppState, PlannedVacation } from './types'
@@ -48,6 +42,9 @@ export function useUpcomingItems(): {
   return { sortedVacations, infoEvents }
 }
 
+const whenText = (date: Date, today: Date) =>
+  `${format(date, 'EEE, MMM d')}, ${daysAway(differenceInDays(date, today))}`
+
 function computeInfoEvents(state: AppState, today: Date): InfoEvent[] {
   const items: InfoEvent[] = []
 
@@ -64,26 +61,36 @@ function computeInfoEvents(state: AppState, today: Date): InfoEvent[] {
     items.push({
       key: `payday-${format(nextPayday, 'yyyy-MM-dd')}`,
       icon: TrendingUp,
-      label: `Payday${daysToPayday === 0 ? ' today' : ''}`,
-      detail: `${format(nextPayday, 'EEE, MMM d')}${daysToPayday > 0 ? ` — ${daysToPayday}d away` : ''}`,
+      label: 'Payday',
+      detail: whenText(nextPayday, today),
       accent: 'text-emerald-500',
       sortDate: nextPayday,
     })
   }
 
   const lookAhead = addDays(today, 90)
+  const { payoutDate, projectedPayout } = getCarryoverOutlook(state)
+  if (payoutDate && projectedPayout > 0 && isBefore(payoutDate, lookAhead)) {
+    items.push({
+      key: 'payout',
+      icon: Banknote,
+      label: `${Math.round(projectedPayout * 100) / 100} hrs paid out`,
+      detail: `${whenText(payoutDate, today)}, over your limit`,
+      accent: 'text-emerald-500',
+      sortDate: payoutDate,
+    })
+  }
   // Reuse the calendar's observed dates: includes last-weekday rules,
   // weekend shifts, start years, and New Year spillover without duplicates.
   for (const year of [today.getFullYear(), today.getFullYear() + 1]) {
     for (const holidayDate of computeHolidayDates(state.policy, year)) {
       if (isBefore(holidayDate, today) || !isBefore(holidayDate, lookAhead)) continue
       const name = getHolidayName(state.policy, holidayDate) ?? 'Holiday'
-      const daysUntil = differenceInDays(holidayDate, today)
       items.push({
         key: `holiday-${format(holidayDate, 'yyyy-MM-dd')}`,
         icon: Gift,
         label: name,
-        detail: `${format(holidayDate, 'EEE, MMM d')} — ${daysUntil === 0 ? 'today' : `${daysUntil}d away`}`,
+        detail: whenText(holidayDate, today),
         accent: 'text-amber-500',
         sortDate: holidayDate,
       })

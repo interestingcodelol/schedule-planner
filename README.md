@@ -1,6 +1,6 @@
 # Schedule Planner
 
-A browser-based PTO and vacation accrual planner. Track vacation, sick, and bank hours, project balances forward, and plan time off with an interactive calendar. All data stays in your browser.
+A browser-based PTO and vacation accrual planner. Track vacation, sick, and bank hours, project balances forward, and plan time off with an interactive calendar. Your plan stays in your browser unless you link a device.
 
 **Live:** [planner.koenvandenbrand.com](https://planner.koenvandenbrand.com/)
 
@@ -39,7 +39,7 @@ Schedule Planner solves this by projecting your balances forward day-by-day — 
 - **Import/Export** — backup and restore your data as JSON, including straight from the welcome screen after browser data is cleared
 - **Guided tour** — spotlight walkthrough of all features
 - **Auto-update** — gentle banner when a new version is deployed, no data loss
-- **Privacy-first** — all data stays in your browser (localStorage + IndexedDB, with JSON export for real backups), nothing is sent anywhere
+- **Privacy-first** — all data stays in your browser (localStorage + IndexedDB, with JSON export for real backups), and nothing is sent anywhere until you link a device yourself; then an unreadable copy travels between your own devices ([how](docs/linking.md))
 
 ## Tech stack
 
@@ -97,7 +97,7 @@ subscribing to a calendar](https://support.microsoft.com/en-us/office/import-or-
 
 ## Data persistence
 
-All data lives in your browser. The app writes every change to two stores in parallel:
+Your plan lives in your browser. The app writes every change to two stores in parallel:
 
 - **localStorage** — read first on load (synchronous, fastest path).
 - **IndexedDB** — written alongside localStorage; read as a fallback if localStorage is empty.
@@ -126,9 +126,9 @@ Open **Settings > Policy** to customize:
 
 ## Privacy
 
-All data is stored locally in your browser's IndexedDB and localStorage. Nothing is sent to any server, API, or third-party service. There is no analytics, tracking, or telemetry of any kind. No account is needed.
+All data is stored locally in your browser's IndexedDB and localStorage. Nothing is sent to any server until you link a second device yourself. Linked devices exchange a copy that only they can read; what the small server behind it can and can't see is in [docs/linking.md](docs/linking.md). There is no analytics, tracking, or telemetry of any kind. No account is needed.
 
-To move your data between browsers, use the Export/Import feature in Settings.
+To move your data between browsers, link them in Settings → Devices, or use a backup file in Settings → Data.
 
 ## Feedback & Issues
 
@@ -138,7 +138,7 @@ This project is maintained by a single developer. Pull requests are not accepted
 
 ## Hosting, deploying and rolling back
 
-Notes for maintainers. The planner has no server code: both addresses serve static files only.
+Notes for maintainers. The planner itself is static files at both addresses. The one piece of server code is the small server that links devices (`linking-worker/`): it is deployed apart from the planner, answers only `/link/*` on the permanent address, and the planner works without it ([docs/linking.md](docs/linking.md)).
 
 | Address | Served by | Deployed by |
 | --- | --- | --- |

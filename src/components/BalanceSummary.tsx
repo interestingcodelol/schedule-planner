@@ -4,7 +4,9 @@ import { flushSync } from 'react-dom'
 import { AlertTriangle, ChevronDown, Clock, HeartPulse } from 'lucide-react'
 import { useAppState } from '../context'
 import { getCurrentBalanceSummary } from '../lib/projection'
+import { nextTimeOff } from '../lib/nextTimeOff'
 import { getNowInZone } from '../lib/timeUtils'
+import { usePhone } from '../lib/usePhone'
 import { BankCard } from './BankCard'
 
 function fmt(hours: number): string {
@@ -13,6 +15,7 @@ function fmt(hours: number): string {
 
 export function BalanceSummary({ children }: { children?: ReactNode }) {
   const { state } = useAppState()
+  const phone = usePhone()
   const detailsRef = useRef<HTMLDetailsElement>(null)
   const [detailsGeneration, setDetailsGeneration] = useState(0)
   const [detailsPosition, setDetailsPosition] = useState<{ maxHeight: number; above: boolean }>()
@@ -71,7 +74,7 @@ export function BalanceSummary({ children }: { children?: ReactNode }) {
     <section aria-label="Your balance">
       <div
         data-testid="balance-card-grid"
-        className={`grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 ${showBank ? 'xl:grid-cols-7' : 'xl:grid-cols-6'} gap-2 sm:gap-3 auto-rows-fr`}
+        className={`grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 ${showBank ? 'xl:grid-cols-7' : 'xl:grid-cols-6'} gap-2 sm:gap-3 sm:auto-rows-fr`}
       >
         <details
           ref={detailsRef}
@@ -132,6 +135,15 @@ export function BalanceSummary({ children }: { children?: ReactNode }) {
                 'No time off charged today'
               )}
             </div>
+            {/* A computer has this in its top row. */}
+            {phone && (
+              <div className="mt-0.5 text-xs leading-snug text-gray-500 dark:text-gray-400">
+                Next time off{' '}
+                <span className="font-medium text-gray-900 dark:text-gray-100">
+                  {nextTimeOff(state, today)}
+                </span>
+              </div>
+            )}
           </summary>
           <div
             key={detailsGeneration}

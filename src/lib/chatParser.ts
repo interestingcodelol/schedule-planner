@@ -16,6 +16,8 @@ import {
   isBefore,
   subDays,
 } from 'date-fns'
+import { answer, hrs as fmt, planName } from './answer'
+import { glanceFacts } from './glance'
 import { previewAddition } from './plannedMerge'
 import type { AppState, PlannedVacation } from './types'
 import {
@@ -41,6 +43,8 @@ export type ChatResponse = {
     hourSource?: PlannedVacation['hourSource']
     /** Partial day ("half day", "4 hours"); unset means a full work day. */
     hoursPerDay?: number
+    /** It doesn't all fit, so adding it is a choice against the answer. */
+    short?: true
   }
 }
 
@@ -85,6 +89,8 @@ const ORDINAL_MAP: Record<string, number> = {
   last: -1,
 }
 
+const COUNT_MAP: Record<string, number> = { a: 1, one: 1, two: 2, three: 3, four: 4, five: 5, six: 6 }
+
 const DAY_MAP: Record<string, number> = {
   sunday: 0,
   sun: 0,
@@ -103,10 +109,6 @@ const DAY_MAP: Record<string, number> = {
   fri: 5,
   saturday: 6,
   sat: 6,
-}
-
-function fmt(n: number): string {
-  return Number.isInteger(n) ? String(n) : n.toFixed(2)
 }
 
 function findMonthInText(text: string): number | null {
@@ -264,9 +266,29 @@ function hasExplicitDate(text: string, today: Date): boolean {
 function extractDateRange(
   input: string,
   today: Date,
-): { start: Date; end: Date; rolledForward?: boolean } | null {
+): { start: Date; end: Date } | null {
   const lower = input.toLowerCase().trim()
   const thisYear = today.getFullYear()
+
+  // --- A length and a first day ---
+  // "two weeks from march 1", "3 days starting jan 5", "march 1 for 2 weeks",
+  // "two weeks in may"
+  const many = Object.keys(COUNT_MAP).join('|')
+  const from = lower.match(new RegExp(`\\b(${many}|\\d{1,2})\\s+(week|(?:work\\s*)?day)s?\\s+(?:off\\s+)?(?:from|starting|beginning)\\s+(?:on\\s+)?(.+)`))
+  const lasting = lower.match(new RegExp(`(.+?)\\s+for\\s+(${many}|\\d{1,2})\\s+(week|(?:work\\s*)?day)s?\\b`))
+  const first = from ? dateAtStart(from[3], today) : lasting ? dateAtEnd(lasting[1], today) : null
+  if (first) {
+    const [count, unit] = from ? [from[1], from[2]] : [lasting![2], lasting![3]]
+    const n = COUNT_MAP[count] ?? parseInt(count)
+    if (n > 0) return { start: first, end: lastDayOff(first, n, unit === 'week') }
+  }
+  const weeksIn = lower.match(new RegExp(`\\b(${many}|\\d)\\s+weeks\\s+(?:off\\s+)?(?:in|during)\\s+([a-z]+)\\b`))
+  const weeksMonth = weeksIn ? MONTH_MAP[weeksIn[2]] : undefined
+  if (weeksIn && weeksMonth !== undefined) {
+    const { start } = upcomingWeekOfMonth(weeksMonth, 1, today)
+    const n = COUNT_MAP[weeksIn[1]] ?? parseInt(weeksIn[1])
+    if (n > 0) return { start, end: lastDayOff(start, n, true) }
+  }
 
   // --- Relative phrases ---
 
@@ -425,7 +447,7 @@ function extractDateRange(
       let start = new Date(year, m, d1)
       let end = new Date(year, m, d2)
       if (end < start) [start, end] = [end, start]
-      return { start, end, rolledForward: rolled }
+      return { start, end }
     }
   }
 
@@ -451,7 +473,7 @@ function extractDateRange(
       let start = new Date(year1, m1, d1)
       let end = new Date(year2, m2, d2)
       if (end < start) [start, end] = [end, start]
-      return { start, end, rolledForward: rolled }
+      return { start, end }
     }
   }
 
@@ -477,7 +499,7 @@ function extractDateRange(
       let startD = new Date(year1, m1, sd)
       let endD = new Date(year2, m2, ed)
       if (endD < startD) [startD, endD] = [endD, startD]
-      return { start: startD, end: endD, rolledForward: rolled }
+      return { start: startD, end: endD }
     }
   }
 
@@ -523,34 +545,50 @@ function extractDateRange(
   }
 
   // --- Single date tokens ---
-  // A single date that lands in a future year is one tryParseDate rolled
-  // forward because the same month/day already passed this year. Surface the
-  // same "interpreting as next year" notice that ranges set.
-  const singleRolled = (d: Date): boolean =>
-    d.getFullYear() > thisYear && new Date(thisYear, d.getMonth(), d.getDate()) < today
   const tokens = lower.replace(/[,?!.]/g, '').split(/\s+/)
   for (let i = 0; i < tokens.length; i++) {
     const single = tryParseDate(tokens[i], today)
-    if (single) return { start: single, end: single, rolledForward: singleRolled(single) }
+    if (single) return { start: single, end: single }
     if (i + 1 < tokens.length) {
       const pair = tryParseDate(`${tokens[i]} ${tokens[i + 1]}`, today)
-      if (pair) return { start: pair, end: pair, rolledForward: singleRolled(pair) }
+      if (pair) return { start: pair, end: pair }
     }
   }
 
   return null
 }
 
-function getBalanceSummary(state: AppState): string {
-  const { vacation: v, sick: s, bank: b, total } = getEffectiveCurrentBalances(state)
-  const bankLine = !state.policy.hideBankHours || b !== 0 ? `\n- Bank: **${fmt(b)}** hrs` : ''
-  return `You currently have **${fmt(total)} total hours** available:\n- Vacation: **${fmt(v)}** hrs\n- Sick: **${fmt(s)}** hrs${bankLine}\n\nTime off through today is already included. Future plans only affect forecasts.`
+/** The last day of n weeks, or of n work days, that begin on `start`. A
+ *  weekend at the end is left out. */
+function lastDayOff(start: Date, n: number, weeks: boolean): Date {
+  const weekend = (d: Date) => getDay(d) === 0 || getDay(d) === 6
+  if (weeks) {
+    let end = addDays(start, 7 * n - 1)
+    while (weekend(end) && end > start) end = subDays(end, 1)
+    return end
+  }
+  let end = start
+  for (let left = weekend(start) ? n : n - 1; left > 0; ) {
+    end = addDays(end, 1)
+    if (!weekend(end)) left--
+  }
+  return end
 }
 
-function describeDateRange(start: Date, end: Date): string {
-  if (start.getTime() === end.getTime()) return format(start, 'EEEE, MMM d')
-  if (start.getMonth() === end.getMonth()) return `${format(start, 'MMM d')} – ${format(end, 'd')}`
-  return `${format(start, 'MMM d')} – ${format(end, 'MMM d')}`
+function getBalanceSummary(state: AppState): string {
+  const { vacation: v, sick: s, bank: b, total } = getEffectiveCurrentBalances(state)
+  const bankLine = !state.policy.hideBankHours || b !== 0 ? `\n- Bank: **${fmt(b)}** hours` : ''
+  const days = Math.round((total / state.policy.hoursPerWorkDay) * 10) / 10
+  return `You have **${fmt(total)} hours** now, or ${days} days:\n- Vacation: **${fmt(v)}** hours\n- Sick: **${fmt(s)}** hours${bankLine}\n\nTime off you still have planned isn't taken off yet.`
+}
+
+/** Days in words, with the year when it isn't this one: "December 7 to 11",
+ *  asked on December 26, is almost a year away. */
+function describeDateRange(start: Date, end: Date, today: Date): string {
+  const year = start.getFullYear() !== today.getFullYear() ? `, ${start.getFullYear()}` : ''
+  if (start.getTime() === end.getTime()) return `${format(start, 'EEEE, MMM d')}${year}`
+  if (start.getMonth() === end.getMonth()) return `${format(start, 'MMM d')} to ${format(end, 'd')}${year}`
+  return `${format(start, 'MMM d')} to ${format(end, 'MMM d')}${year}`
 }
 
 // Sub-0.01-hour shortfalls come from tier rates like 3.076 hrs/pp that don't
@@ -564,6 +602,7 @@ function analyzeRange(
   end: Date,
   hourSource: PlannedVacation['hourSource'] = 'any',
   hoursPerDay?: number,
+  todayIso = format(new Date(), 'yyyy-MM-dd'),
 ) {
   const workDays = countWorkDays(start, end, state.policy)
   const requested: PlannedVacation = {
@@ -609,6 +648,12 @@ function analyzeRange(
           ? impact.bankAfterTrip
           : impact.balanceAfterTrip
   const remaining = Math.max(0, poolAfter)
+  // The answer on the page never counts sick leave toward a yes, so say it here too.
+  const strict =
+    affordable && hourSource === 'any' && workDays > 0 && mergesWith.length === 0
+      ? answer(state, { start: requested.startDate, end: requested.endDate, kind: 'off', hoursPerDay }, todayIso)
+      : null
+  const sickNote = strict && !strict.yes ? `\n\nOnly with sick hours, though. ${strict.sentence}` : ''
   const earliest =
     tripShort > 0 ? earliestAffordableTripStart(state, proposedTrip, parseISO(proposedTrip.startDate)) : null
 
@@ -631,6 +676,8 @@ function analyzeRange(
     mergesWith,
     projection,
     affordable,
+    sickNote,
+    strict: sickNote ? strict : null,
     conflictsLater,
     allHolidayOrWeekend,
     cumulativeShortfall: tripShort + downstreamShort,
@@ -641,8 +688,8 @@ function analyzeRange(
   }
 }
 
-function lockedReply(locked: PlannedVacation): ChatResponse {
-  const label = describeDateRange(parseISO(locked.startDate), parseISO(locked.endDate))
+function lockedReply(locked: PlannedVacation, today: Date): ChatResponse {
+  const label = describeDateRange(parseISO(locked.startDate), parseISO(locked.endDate), today)
   return {
     text: `Those dates overlap your **locked** time off (**${label}**), which can't be changed. Unlock it first if you want to change it.`,
   }
@@ -652,7 +699,14 @@ function lockedReply(locked: PlannedVacation): ChatResponse {
  *  them once so routing and date extraction read the same text. A range
  *  next to a month name ("dec 21-23", "21-23 dec") is a date range and stays. */
 function normalizeChatText(text: string): string {
-  const tokens = text.replace(/\b1\/2[\s-]?(days?)\b/g, 'half $1').split(/\s+/)
+  const dayNames = Object.keys(DAY_MAP).join('|')
+  const tokens = text
+    .replace(/\b1\/2[\s-]?(days?)\b/g, 'half $1')
+    .replace(/\b(?:until|till|til)\b/g, 'to')
+    // "march 3 and 4", "monday and tuesday": days in a row are one stretch.
+    .replace(/\b(\d{1,2})(?:st|nd|rd|th)?\s*(?:and|&)\s*(\d{1,2})(?=(?:st|nd|rd|th)?\b)/g, (all, a, b) => (Number(b) === Number(a) + 1 ? `${a} to ${b}` : all))
+    .replace(new RegExp(`\\b(${dayNames})\\s*(?:and|&)\\s*(${dayNames})\\b`, 'g'), (all, a, b) => ((DAY_MAP[a] + 1) % 7 === DAY_MAP[b] ? `${a} to ${b}` : all))
+    .split(/\s+/)
   const hourRange = /^\d{1,2}(?::\d{2})?(?:am|pm)?-\d{1,2}(?::\d{2})?(?:am|pm)?$/
   return tokens
     .filter((t, i) => {
@@ -664,11 +718,23 @@ function normalizeChatText(text: string): string {
     .join(' ')
 }
 
+const partOf = (hours: number | undefined, { start, end }: { start: Date; end: Date }) =>
+  hours === undefined ? '' : ` (${fmt(hours)} hours${start.getTime() === end.getTime() ? '' : ' a day'})`
+
 /** Hours per day for a partial day, or undefined for a full work day. */
 function partialDayHours(text: string, hoursPerWorkDay: number): number | undefined {
   if (/\bhalf[\s-]?days?\b/.test(text)) return hoursPerWorkDay / 2
   const m = text.match(/\b(\d+(?:\.\d+)?)\s*(?:hours?|hrs?)\b/)
-  if (!m) return undefined
+  if (!m) {
+    // "leave at 2 pm": a work day is taken to begin at 8, as in the day panel.
+    const leave = text.match(/\b(?:leave|off|stop|out)\s+(?:at|from|after)\s+(\d{1,2})(?::(\d{2}))?\s*(am|pm)\b/)
+    if (leave) {
+      const at = (parseInt(leave[1]) % 12) + (leave[3] === 'pm' ? 12 : 0) + parseInt(leave[2] ?? '0') / 60
+      const left = 8 + hoursPerWorkDay - at
+      return left > 0 && left < hoursPerWorkDay ? left : undefined
+    }
+    return /\b(afternoon|morning)\b/.test(text) && !/\bsick\b/.test(text) ? hoursPerWorkDay / 2 : undefined
+  }
   const hours = parseFloat(m[1])
   return hours > 0 && hours < hoursPerWorkDay ? hours : undefined
 }
@@ -705,7 +771,7 @@ export function processChat(input: string, state: AppState): ChatResponse {
   // --- Help ---
   if (/\b(help|what\s+can|how\s+do|commands|options|what\s+do)\b/.test(lower)) {
     return {
-      text: `I understand natural language! Try:\n\n**Planning:**\n- "Take off the second week of December"\n- "Book 4/15 through 4/17"\n- "I want next Friday off"\n- "Schedule a week in July"\n\n**Checking:**\n- "Can I afford a week off in September?"\n- "Do I have enough for 12/15-12/19?"\n- "What happens if I take 3 sick days?"\n\n**Info:**\n- "What's my balance?"\n- "Year-end projection"\n- "How many sick days can I take?"`,
+      text: `Just write what you need, like:\n- "Take off the second week of December"\n- "Can I afford a week in September?"\n- "Half day on January 15"\n- "I'm sick today"\n- "What's my balance on May 1?"\n- "How many sick days can I take?"`,
     }
   }
 
@@ -713,14 +779,15 @@ export function processChat(input: string, state: AppState): ChatResponse {
   if (/\b(tell\s+me\s+more|more\s+details|breakdown|explain)\b/.test(lower)) {
     const range = extractDateRange(lower, today)
     if (range) {
-      const label = describeDateRange(range.start, range.end)
-      const a = analyzeRange(state, range.start, range.end, hourSource)
-      if (a.locked) return lockedReply(a.locked)
-      let text = `**Details for ${label}:**\n\n- **${a.workDays} work day${a.workDays !== 1 ? 's' : ''}**, ${fmt(a.needed)} hrs needed\n- Projected balance on ${format(range.start, 'MMM d')}: **${fmt(a.projection.totalAvailable)} hrs**\n- After time off: **${fmt(a.remaining)} hrs** remaining`
+      const partial = partialDayHours(lower, hoursPerDay)
+      const label = describeDateRange(range.start, range.end, today) + partOf(partial, range)
+      const a = analyzeRange(state, range.start, range.end, hourSource, partial, format(today, 'yyyy-MM-dd'))
+      if (a.locked) return lockedReply(a.locked, today)
+      let text = `**Details for ${label}:**\n\n- **${a.workDays} work day${a.workDays !== 1 ? 's' : ''}**, ${fmt(a.needed)} hours needed\n- Projected balance on ${format(range.start, 'MMM d')}: **${fmt(a.projection.totalAvailable)} hours**\n- After time off: **${fmt(a.remaining)} hours** remaining`
       if (a.projection.vacationBalance > 0)
         text += `\n\nBreakdown: ${fmt(a.projection.vacationBalance)} vacation + ${fmt(a.projection.sickBalance)} sick + ${fmt(a.projection.bankBalance)} bank`
       if (!a.affordable && a.earliest) {
-        text += `\n\nYou'd need to wait until **${format(a.earliest, 'MMM d')}** to have enough.`
+        text += `\n\nYou'd need to wait until **${format(a.earliest, 'MMM d, yyyy')}** to have enough.`
       }
       return {
         text,
@@ -729,6 +796,8 @@ export function processChat(input: string, state: AppState): ChatResponse {
               type: 'plan_vacation',
               startDate: format(range.start, 'yyyy-MM-dd'),
               endDate: format(range.end, 'yyyy-MM-dd'),
+              ...(hourSource !== 'any' ? { hourSource } : {}),
+              ...(partial !== undefined ? { hoursPerDay: partial } : {}),
             }
           : undefined,
       }
@@ -749,21 +818,21 @@ export function processChat(input: string, state: AppState): ChatResponse {
       const proj = projectBalance(state, day)
       const when = format(day, 'MMM d, yyyy')
       if (/\bsick\b/.test(lower)) {
-        return { text: `Projected **sick balance on ${when}: ${fmt(proj.sickBalance)} hrs**, after time off already planned.` }
+        return { text: `Projected **sick balance on ${when}: ${fmt(proj.sickBalance)} hours**, after time off already planned.` }
       }
       const bankLine =
         !state.policy.hideBankHours || proj.bankBalance !== 0
-          ? `\n- Bank: **${fmt(proj.bankBalance)} hrs**`
+          ? `\n- Bank: **${fmt(proj.bankBalance)} hours**`
           : ''
       return {
-        text: `**Projected balance on ${when}: ${fmt(proj.totalAvailable)} hrs**, after time off already planned:\n- Vacation: **${fmt(proj.vacationBalance)} hrs**\n- Sick: **${fmt(proj.sickBalance)} hrs**${bankLine}`,
+        text: `**Projected balance on ${when}: ${fmt(proj.totalAvailable)} hours**, after time off already planned:\n- Vacation: **${fmt(proj.vacationBalance)} hours**\n- Sick: **${fmt(proj.sickBalance)} hours**${bankLine}`,
       }
     }
   }
 
   // --- Balance ---
   if (
-    /\b(balance|how\s+many\s+hours|how\s+much\s+do\s+i\s+have|what.*hours|my\s+hours|what.*balance)\b/.test(
+    /\b(balance|how\s+many\s+hours|how\s+many\s+(?:\w+\s+)?days?\s+(?:off\s+)?(?:do\s+i\s+have|have\s+i|are|left)|how\s+much\s+do\s+i\s+(?:have|earn|get)|what.*hours|my\s+hours|bank\s+hours|what.*balance)\b/.test(
       lower,
     ) &&
     !/\bafford\b/.test(lower) &&
@@ -777,8 +846,20 @@ export function processChat(input: string, state: AppState): ChatResponse {
     const tier = computeAccrualTier(state.policy, yos)
     const monthly = (tier.hoursPerPayPeriod * 30) / state.policy.payPeriodLengthDays
     return {
-      text: `${summary}\n\nYou're earning **${fmt(tier.hoursPerPayPeriod)} hrs** per pay period (~${fmt(monthly)} hrs/month) at the **${tier.label}** tier.`,
+      text: `${summary}\n\nYou're earning **${fmt(tier.hoursPerPayPeriod)} hours** per pay period (~${fmt(monthly)} hours a month) at the **${tier.label.replace(/\s*[–-]\s*(?=\d)/, ' to ')}** step.`,
     }
+  }
+
+  // --- What comes next ---
+  if (/\bpay\s?day\b/.test(lower) || (/\b(what|when)/.test(lower) && /\bnext\s+(?:time\s+off|days?\s+off|trip|vacation|holiday)\b/.test(lower))) {
+    const f = glanceFacts(state, format(today, 'yyyy-MM-dd')).find((x) => x.id === (/\bpay\s?day\b/.test(lower) ? 'payday' : 'next'))
+    if (f) return { text: `${f.name}: **${f.value}**. ${f.notes.join(', ')}.` }
+  }
+
+  // --- A trip, by its name ---
+  const named = state.plannedVacations.find((v) => v.note && v.kind !== 'logged_past' && v.endDate >= format(today, 'yyyy-MM-dd') && lower.includes(v.note.toLowerCase()))
+  if (/\b(cancel|remove|delete|move|change|unbook)\b/.test(lower) && !namesDate) {
+    return { text: `I can add time off, but not change it. Press ${named ? `**${planName(named)}**` : 'the trip'} in your plans to move or remove it.` }
   }
 
   // --- Sick days ---
@@ -786,7 +867,12 @@ export function processChat(input: string, state: AppState): ChatResponse {
   // handled with the other dated questions below.
   const isSickForfeitQuestion =
     /\b(lose|losing|forfeit|carry.?over|expire|roll\s*over|use\s+it\s+or\s+lose)\b/.test(lower)
-  if (/\bsick\b/.test(lower) && (!namesDate || isSickForfeitQuestion)) {
+  // "I'm sick", "call in sick tomorrow": that day, from the sick hours.
+  const isSickDay =
+    /\bsick\b/.test(lower) &&
+    !/\b(how|what|if|lose|losing|forfeit|expire|balance|hours|days)\b/.test(lower) &&
+    /\b(today|tomorrow|this\s+morning|i.?m|i\s+am|feel|feeling|call|calling|log)\b/.test(lower)
+  if (/\bsick\b/.test(lower) && !isSickDay && (!namesDate || isSickForfeitQuestion)) {
     // Forfeiture / carry-over question — "will I lose sick hours?"
     if (
       /\b(lose|losing|forfeit|carry.?over|expire|roll\s*over|use\s+it\s+or\s+lose)\b/.test(lower)
@@ -794,11 +880,11 @@ export function processChat(input: string, state: AppState): ChatResponse {
       const o = getSickOutlook(state)
       if (o.projectedForfeit > 0) {
         return {
-          text: `Heads up — you're projected to **forfeit ${fmt(o.projectedForfeit)} sick hrs** on Jan 1. Sick hours above the **${fmt(o.carryoverCap ?? 0)}h** carry-over limit don't roll over and aren't paid out, so try to use them before year-end.`,
+          text: `**You'd lose ${fmt(o.projectedForfeit)} sick hours on January 1.** Sick hours above **${fmt(o.carryoverCap ?? 0)} hours** don't move into the new year and aren't paid out, so use them before then if you can.`,
         }
       }
       return {
-        text: `You're on track — your projected year-end sick balance (**${fmt(o.projectedYearEnd)} hrs**) is within the **${fmt(o.carryoverCap ?? o.maxBalance)}h** carry-over limit, so nothing would be forfeited on Jan 1.`,
+        text: `You're on track. Your projected year-end sick balance (**${fmt(o.projectedYearEnd)} hours**) is within the **${fmt(o.carryoverCap ?? o.maxBalance)} hours** that move into the new year, so you lose nothing on January 1.`,
       }
     }
 
@@ -808,7 +894,7 @@ export function processChat(input: string, state: AppState): ChatResponse {
 
     if (isYearEndQuestion) {
       return {
-        text: `Your projected **Dec 31 sick balance is ${fmt(projected)} hrs**, after scheduled time off. You have **${fmt(available)} sick hrs** available now.`,
+        text: `Your projected **Dec 31 sick balance is ${fmt(projected)} hours**, after scheduled time off. You have **${fmt(available)} sick hours** available now.`,
       }
     }
 
@@ -819,16 +905,16 @@ export function processChat(input: string, state: AppState): ChatResponse {
       const afterSick = available - sickHoursUsed
       if (afterSick >= 0) {
         return {
-          text: `**${count} sick day${count !== 1 ? 's' : ''}** would use ${fmt(sickHoursUsed)} sick hrs, leaving **${fmt(afterSick)} sick hrs** from your available-now balance. Future plans may also use this pool; specific dates are needed to check their impact.`,
+          text: `**${count} sick day${count !== 1 ? 's' : ''}** would use ${fmt(sickHoursUsed)} sick hours, leaving **${fmt(afterSick)} sick hours** from your available-now balance. Future plans may also use this pool; specific dates are needed to check their impact.`,
         }
       }
       return {
-        text: `**${count} sick day${count !== 1 ? 's' : ''}** would need ${fmt(sickHoursUsed)} sick hrs. Your available-now sick balance is **${fmt(available)} hrs**, so you'd be **${fmt(Math.abs(afterSick))} sick hrs short**. Vacation and bank hours are separate pools.`,
+        text: `**${count} sick day${count !== 1 ? 's' : ''}** would need ${fmt(sickHoursUsed)} sick hours. Your available-now sick balance is **${fmt(available)} hours**, so you'd be **${fmt(Math.abs(afterSick))} sick hours short**. Vacation and bank hours are separate pools.`,
       }
     }
 
     return {
-      text: `You have **${fmt(available)} sick hrs** available now, enough for **${sickDays} full sick day${sickDays !== 1 ? 's' : ''}** at ${fmt(hoursPerDay)} hrs/day. Today's time off is already included. With existing plans, your projected Dec 31 sick balance is **${fmt(projected)} hrs**.`,
+      text: `You have **${fmt(available)} sick hours** available now, enough for **${sickDays} full sick day${sickDays !== 1 ? 's' : ''}** at ${fmt(hoursPerDay)} hours a day. Today's time off is already included. With existing plans, your projected Dec 31 sick balance is **${fmt(projected)} hours**.`,
     }
   }
 
@@ -839,21 +925,21 @@ export function processChat(input: string, state: AppState): ChatResponse {
     const carryover = getCarryoverOutlook(state)
     const bankLine =
       !state.policy.hideBankHours || proj.bankBalance !== 0
-        ? `\n- Bank: **${fmt(proj.bankBalance)} hrs**`
+        ? `\n- Bank: **${fmt(proj.bankBalance)} hours**`
         : ''
-    let text = `**Year-end projection (Dec 31):**\n- Vacation: **${fmt(proj.vacationBalance)} hrs**\n- Sick: **${fmt(proj.sickBalance)} hrs**${bankLine}`
+    let text = `**Year-end projection (Dec 31):**\n- Vacation: **${fmt(proj.vacationBalance)} hours**\n- Sick: **${fmt(proj.sickBalance)} hours**${bankLine}`
     if (carryover.cap !== null) {
-      if (carryover.projectedPayout > 0) {
-        text += `\n\nAt the next carryover payout, **${fmt(carryover.projectedPayout)} vacation hrs** are projected to be paid out if unused (cap **${fmt(carryover.cap)} hrs**${carryover.payoutDate ? `; ${format(carryover.payoutDate, 'MMM d, yyyy')}` : ''}).`
+      if (carryover.isOver) {
+        text += `\n\nAt the next pay-out over the yearly limit, **${fmt(carryover.projectedPayout)} vacation hours** are projected to be paid out if unused (limit **${fmt(carryover.cap)} hours**${carryover.payoutDate ? `; ${format(carryover.payoutDate, 'MMM d, yyyy')}` : ''}).`
       } else {
-        text += `\n\nNo excess vacation payout is projected at the next carryover date (cap **${fmt(carryover.cap)} hrs**).`
+        text += `\n\nNo excess vacation payout is projected at the next pay-out date (limit **${fmt(carryover.cap)} hours**).`
       }
     }
     return { text }
   }
 
   // --- For everything else: try to extract dates first, then decide intent ---
-  const range = extractDateRange(lower, today)
+  const range = extractDateRange(lower, today) ?? (isSickDay ? { start: today, end: today } : null)
   // "How many hours do I need for …" is a question even though it says "need".
   const isHowMany = /\bhow\s+(many|much)\b/.test(lower)
   const isQuestion =
@@ -871,9 +957,10 @@ export function processChat(input: string, state: AppState): ChatResponse {
   if (range) {
     const partial = partialDayHours(lower, hoursPerDay)
     const label =
-      describeDateRange(range.start, range.end) + (partial !== undefined ? ` (${fmt(partial)} hrs/day)` : '')
-    const a = analyzeRange(state, range.start, range.end, hourSource, partial)
-    if (a.locked) return lockedReply(a.locked)
+      describeDateRange(range.start, range.end, today) + partOf(partial, range)
+    const a = analyzeRange(state, range.start, range.end, hourSource, partial, format(today, 'yyyy-MM-dd'))
+    const hours = hourSource === 'any' ? 'hours' : `${hourSource} hours`
+    if (a.locked) return lockedReply(a.locked, today)
     const action = {
       type: 'plan_vacation' as const,
       startDate: format(range.start, 'yyyy-MM-dd'),
@@ -881,43 +968,44 @@ export function processChat(input: string, state: AppState): ChatResponse {
       ...(hourSource !== 'any' ? { hourSource } : {}),
       ...(partial !== undefined ? { hoursPerDay: partial } : {}),
     }
-    const rolledNotice =
-      (range.rolledForward
-        ? `_Interpreting this as **${label}** (next year — that date already passed this year)._\n\n`
-        : '') +
-      (a.mergesWith.length > 0
-        ? `_Overlaps time off you already planned (${a.mergesWith
-            .map((v) => describeDateRange(parseISO(v.startDate), parseISO(v.endDate)))
-            .join(', ')}); adding merges them, and only the new hours are counted._\n\n`
-        : '')
+    const overlapNotice =
+      a.mergesWith.length > 0
+        ? `You already have ${a.mergesWith
+            .map((v) => describeDateRange(parseISO(v.startDate), parseISO(v.endDate), today))
+            .join(' and ')} off, so only the new hours count.\n\n`
+        : ''
 
     if (a.allHolidayOrWeekend) {
       return {
-        text: `${rolledNotice}**${label}** falls entirely on weekends and/or holidays — **no PTO needed**. You'd have **${fmt(a.projection.totalAvailable)} hrs** available if you needed them.`,
+        text: `${overlapNotice}**${label}** falls entirely on weekends and/or holidays, so **no hours needed**. You'd have **${fmt(a.projection.totalAvailable)} ${hours}** available if you needed them.`,
       }
     }
 
     if (isHowMany && a.affordable) {
       return {
-        text: `${rolledNotice}${label} is **${a.workDays} work day${a.workDays !== 1 ? 's' : ''}**: **${fmt(a.needed)} hrs** needed. You'll have **${fmt(a.projection.totalAvailable)} hrs** available, leaving **${fmt(a.remaining)} hrs** after.`,
+        text: `${overlapNotice}${label} is **${a.workDays} work day${a.workDays !== 1 ? 's' : ''}**: **${fmt(a.needed)} ${hours}** needed. You'll have **${fmt(a.projection.totalAvailable)} ${hours}** available, leaving **${fmt(a.remaining)} ${hours}** after.${a.sickNote}`,
         action,
       }
     }
 
     if (isQuestion && !isRequest) {
+      // One answer everywhere: the page says no when it would eat sick hours.
+      if (a.affordable && a.strict) {
+        return { text: `${overlapNotice}**${a.strict.word}.** ${label} is **${a.workDays} work day${a.workDays !== 1 ? 's' : ''}**. ${a.strict.sentence}${/sick/.test(a.strict.sentence) ? '' : ' Sick hours would cover the rest.'}`, action: { ...action, short: true } }
+      }
       if (a.affordable) {
-        const tightness = a.remaining < 0.5 ? " — it's a tight fit with nothing to spare." : ''
+        const tightness = a.remaining < 0.5 ? " It's a tight fit, with nothing to spare." : ''
         return {
-          text: `${rolledNotice}**Yes.** ${label} is **${a.workDays} work day${a.workDays !== 1 ? 's' : ''}** (${fmt(a.needed)} hrs). You'll have **${fmt(a.projection.totalAvailable)} hrs** available, leaving **${fmt(a.remaining)} hrs** after.${tightness}`,
+          text: `${overlapNotice}**Yes.** ${label} is **${a.workDays} work day${a.workDays !== 1 ? 's' : ''}** (${fmt(a.needed)} ${hours}). You'll have **${fmt(a.projection.totalAvailable)} ${hours}** available, leaving **${fmt(a.remaining)} ${hours}** after.${tightness}${a.sickNote}`,
           action,
         }
       }
       if (a.conflictsLater) {
         return {
-          text: `${rolledNotice}**Conflicts with later plans.** ${label} fits at the start (you'd have **${fmt(a.projection.totalAvailable)} hrs**, need **${fmt(a.needed)} hrs**) but adding it would leave you **${fmt(a.cumulativeShortfall)} hrs short** across your other planned time off.`,
+          text: `${overlapNotice}**Not quite.** ${label} needs **${fmt(a.needed)} ${hours}**. You have them then, but your other plans would come up **${fmt(a.cumulativeShortfall)} hours short**.`,
         }
       }
-      let text = `${rolledNotice}**Not enough hours.** ${label} needs **${fmt(a.needed)} hrs** (${a.workDays} days) but you'll only have **${fmt(a.projection.totalAvailable)} hrs** — **${fmt(a.tripShortfall)} hrs short**.`
+      let text = `${overlapNotice}**Not enough hours.** ${label} needs **${fmt(a.needed)} ${hours}** (${a.workDays} day${a.workDays !== 1 ? 's' : ''}) but you'll only have **${fmt(a.projection.totalAvailable)} ${hours}**, **${fmt(a.tripShortfall)} ${hours} short**.`
       if (a.earliest) {
         text += `\n\nYou'd have enough by **${format(a.earliest, 'MMM d, yyyy')}** (${differenceInDays(a.earliest, range.start)} days later).`
       } else {
@@ -927,28 +1015,28 @@ export function processChat(input: string, state: AppState): ChatResponse {
     }
 
     if (a.affordable) {
-      const tightness = a.remaining < 0.5 ? ' — tight fit!' : ''
+      const tightness = a.remaining < 0.5 ? ' A tight fit!' : ''
       return {
-        text: `${rolledNotice}**${label}** — ${a.workDays} work day${a.workDays !== 1 ? 's' : ''}, **${fmt(a.needed)} hrs** needed. You'll have **${fmt(a.projection.totalAvailable)} hrs** available (**${fmt(a.remaining)} hrs** remaining after).${tightness}`,
+        text: `${overlapNotice}**${label}**: ${a.workDays} work day${a.workDays !== 1 ? 's' : ''}, **${fmt(a.needed)} ${hours}** needed. You'll have **${fmt(a.projection.totalAvailable)} ${hours}** available (**${fmt(a.remaining)} ${hours}** remaining after).${tightness}${a.sickNote}`,
         action,
       }
     }
     if (a.conflictsLater) {
       return {
-        text: `${rolledNotice}**${label}** — fits at the start (**${fmt(a.projection.totalAvailable)} hrs** available, **${fmt(a.needed)} hrs** needed), but adding it would leave you **${fmt(a.cumulativeShortfall)} hrs short** for your other planned time off.`,
-        action,
+        text: `${overlapNotice}**${label}**: **${fmt(a.needed)} ${hours}** needed. You have them then, but your other plans would come up **${fmt(a.cumulativeShortfall)} hours short**.`,
+        action: { ...action, short: true },
       }
     }
-    let text = `${rolledNotice}**${label}** — ${a.workDays} work day${a.workDays !== 1 ? 's' : ''}, **${fmt(a.needed)} hrs** needed. You'd be **${fmt(a.tripShortfall)} hrs short** (only ${fmt(a.projection.totalAvailable)} hrs available).`
+    let text = `${overlapNotice}**${label}**: ${a.workDays} work day${a.workDays !== 1 ? 's' : ''}, **${fmt(a.needed)} ${hours}** needed. You'd be **${fmt(a.tripShortfall)} ${hours} short** (only ${fmt(a.projection.totalAvailable)} ${hours} available).`
     if (a.earliest) {
-      text += ` You could afford it by **${format(a.earliest, 'MMM d')}**.`
+      text += ` You could afford it by **${format(a.earliest, 'MMM d, yyyy')}**.`
     }
-    return { text, action }
+    return { text, action: { ...action, short: true } }
   }
 
   if (isRequest || isQuestion) {
     return {
-      text: `I'd love to help with that! I couldn't figure out the specific dates though. I understand:\n\n- **"the second week of December"**\n- **"4/15 to 4/17"** or **"April 15-17"**\n- **"next Friday"** or **"tomorrow"**\n- **"a week in July"**\n- **"Wednesday through Friday"**\n\nCould you rephrase with dates?`,
+      text: `I couldn't figure out which days you mean. You can say:\n- "July 14 to 18" or "4/15 to 4/17"\n- "next Friday" or "tomorrow afternoon"\n- "the second week of December"\n- "two weeks from March 1"`,
     }
   }
 
@@ -959,7 +1047,7 @@ export function processChat(input: string, state: AppState): ChatResponse {
     )
   ) {
     return {
-      text: `You're welcome! Let me know if you need anything else — I'm here to help with planning, balance checks, or anything time-off related.`,
+      text: `You're welcome! Ask away if you need anything else.`,
     }
   }
 
@@ -969,6 +1057,6 @@ export function processChat(input: string, state: AppState): ChatResponse {
 
   // --- True fallback ---
   return {
-    text: `I'm here to help with time-off planning! I can:\n\n- **Plan time off** — "I want to take off the second week of December"\n- **Check affordability** — "Can I afford a week in September?"\n- **Answer questions** — "How many sick days can I take?"\n- **Project ahead** — "What's my year-end balance?"\n- **Quick info** — "What's my balance?"\n\nJust describe what you need in plain language!`,
+    text: `I didn't get that. You can ask:\n- "Can I take July 14 to 18 off?"\n- "I'm sick today"\n- "What's my balance?"\n- "When is my next payday?"`,
   }
 }

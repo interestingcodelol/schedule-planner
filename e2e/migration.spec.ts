@@ -173,7 +173,7 @@ test('legacy backup file remains restorable with records and custom policy', asy
   await page.reload()
   await expect(page.getByLabel('Available now: 66.75 hours')).toBeVisible()
   await page.getByRole('button', { name: 'Open settings' }).click()
-  await page.getByRole('button', { name: 'Data', exact: true }).click()
+  await page.getByRole('tab', { name: 'Data', exact: true }).click()
   const backup = fixture(50, 'Synthetic restored legacy backup')
   page.once('dialog', (dialog) => dialog.accept())
   await page.locator('input[type="file"]').setInputFiles({

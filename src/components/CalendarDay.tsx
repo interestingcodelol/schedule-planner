@@ -20,7 +20,8 @@ import {
   getCarryoverPayoutDate,
   projectBalance,
 } from '../lib/projection'
-import { getHolidayName } from '../lib/holidays'
+import { isPayday as isPaydayOn } from '../lib/dayMoney'
+import { shortHoliday, getHolidayName } from '../lib/holidays'
 import { formatTimeCompact, getNowInZone } from '../lib/timeUtils'
 
 /** Pool a past/logged entry actually drew from. For an 'any'-source entry the
@@ -41,7 +42,7 @@ function dominantSource(v: PlannedVacation): 'vacation' | 'sick' | 'bank' | null
 }
 
 /** Emoji for a past/logged entry. Honors a user-set customEmoji first, then the
- *  pool the time off actually came from — so a passed *vacation* never renders
+ *  pool the time off actually came from, so a passed *vacation* never renders
  *  as a sick day. 🤒 is reserved for genuinely sick-sourced absences. */
 function pastEntryEmoji(v: PlannedVacation): string {
   if (v.customEmoji) return v.customEmoji
@@ -110,21 +111,13 @@ export function CalendarDay({ date, currentMonth, onDayClick }: Props) {
     plannedVacation?.hoursPerDay !== undefined &&
     plannedVacation.hoursPerDay < state.policy.hoursPerWorkDay
 
-  const isPayday = useMemo(() => {
-    const lastPayday = parseISO(state.profile.lastPaydayDate)
-    const periodDays = Math.max(1, state.policy.payPeriodLengthDays)
-    let payday = addDays(lastPayday, periodDays)
-    while (isBefore(payday, date)) {
-      payday = addDays(payday, periodDays)
-    }
-    return isSameDay(payday, date)
-  }, [date, state.profile.lastPaydayDate, state.policy.payPeriodLengthDays])
+  const isPayday = isPaydayOn(state, date)
 
   const projection = useMemo(() => {
     if (isPast && !isToday) return null
     return projectBalance(state, date)
     // Depend on the slices that actually affect projection math, not the
-    // whole `state` reference — so theme toggles and unrelated edits don't
+    // whole `state` reference, so theme toggles and unrelated edits don't
     // re-run projection on all 42 cells.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [
@@ -148,7 +141,7 @@ export function CalendarDay({ date, currentMonth, onDayClick }: Props) {
 
   // Is this cell the vacation carryover payout day for its year? If so, find
   // the matching event (may be absent when the projected balance didn't
-  // exceed the cap — in that case the anchor day is still shown, but with
+  // exceed the cap, in that case the anchor day is still shown, but with
   // "no payout this year").
   const carryoverPayout = useMemo(() => {
     // The previous year's anchor too: a late-December anchor's payday can
@@ -163,9 +156,7 @@ export function CalendarDay({ date, currentMonth, onDayClick }: Props) {
     // and a projection to today is just the current balance, so look one
     // day further for it.
     const source = isToday ? projectBalance(state, addDays(date, 1)) : projection
-    const evt = source?.events.find(
-      (e) => e.type === 'carryover_adjustment' && e.date === isoDate,
-    )
+    const evt = source?.events.find((e) => e.type === 'carryover_adjustment' && e.date === isoDate)
     return { amount: evt ? Math.abs(evt.delta) : 0 }
   }, [state, date, projection, isToday])
 
@@ -231,7 +222,7 @@ export function CalendarDay({ date, currentMonth, onDayClick }: Props) {
     parts.push(format(date, 'EEEE, MMMM d'))
 
     if (isHolidayDay) {
-      parts.push(`${getHolidayEmoji(holidayName!)} ${holidayName} — enjoy the day off!`)
+      parts.push(`${getHolidayEmoji(holidayName!)} ${holidayName}, enjoy the day off!`)
     }
 
     if (isPayday && !isPast) {
@@ -253,11 +244,11 @@ export function CalendarDay({ date, currentMonth, onDayClick }: Props) {
     if (carryoverPayout && !isPast) {
       if (carryoverPayout.amount > 0) {
         parts.push(
-          `💵 Vacation carryover payout — ${fmt(carryoverPayout.amount)} hrs paid out (first pay date in ${format(date, 'MMMM')})`,
+          `💵 Vacation carryover payout, ${fmt(carryoverPayout.amount)} hrs paid out (first pay date in ${format(date, 'MMMM')})`,
         )
       } else {
         parts.push(
-          `💵 Carryover payout date (first pay date in ${format(date, 'MMMM')}) — no excess to pay out`,
+          `💵 Carryover payout date (first pay date in ${format(date, 'MMMM')}), no excess to pay out`,
         )
       }
     }
@@ -265,7 +256,7 @@ export function CalendarDay({ date, currentMonth, onDayClick }: Props) {
     if (isPlannedVacation && isPast) {
       const verb = isLoggedPast ? 'Logged absence' : 'Past time off'
       const noteSuffix = plannedVacation?.note ? ` (${plannedVacation.note})` : ''
-      parts.push(`${pastEmoji} ${verb} — ${fmt(deductHours)}h${noteSuffix}`)
+      parts.push(`${pastEmoji} ${verb}, ${fmt(deductHours)}h${noteSuffix}`)
       if (
         plannedVacation?.actualHoursUsed !== undefined &&
         plannedVacation.hoursPerDay !== undefined &&
@@ -281,15 +272,15 @@ export function CalendarDay({ date, currentMonth, onDayClick }: Props) {
     if (isPlannedVacation && !isPast) {
       if (isPartialDay) {
         parts.push(
-          `⏰ Partial day off (${fmt(deductHours)} hrs) — ${plannedVacation?.note || 'appointment'}`,
+          `⏰ Partial day off (${fmt(deductHours)} hrs), ${plannedVacation?.note || 'appointment'}`,
         )
       } else if (dow === 5) {
-        parts.push('🎉 Friday off — long weekend!')
+        parts.push('🎉 Friday off, long weekend!')
       } else if (dow === 1) {
-        parts.push('😎 Monday off — extended weekend!')
+        parts.push('😎 Monday off, extended weekend!')
       } else {
         parts.push(
-          `🏖️ Planned time off${plannedVacation?.note ? ` — ${plannedVacation.note}` : ''}`,
+          `🏖️ Planned time off${plannedVacation?.note ? `, ${plannedVacation.note}` : ''}`,
         )
       }
       if (plannedVacation?.timeOffStart && plannedVacation.timeOffEnd) {
@@ -310,7 +301,7 @@ export function CalendarDay({ date, currentMonth, onDayClick }: Props) {
       }
       if (isUnaffordable) {
         parts.push(
-          `⚠️ Not enough hours — ${fmt(dayShortfall)} hrs of planned time off cannot be covered on this day`,
+          `⚠️ Not enough hours, ${fmt(dayShortfall)} hrs of planned time off cannot be covered on this day`,
         )
       }
     }
@@ -328,7 +319,7 @@ export function CalendarDay({ date, currentMonth, onDayClick }: Props) {
     }
 
     if (isLocked) {
-      parts.push('🔒 Locked — click the lock icon to unlock')
+      parts.push('🔒 Locked, click the lock icon to unlock')
     }
 
     return parts.join('\n')
@@ -358,9 +349,6 @@ export function CalendarDay({ date, currentMonth, onDayClick }: Props) {
     } else {
       bgClass = 'bg-blue-50 dark:bg-blue-950/30'
     }
-  } else if (carryoverPayout && carryoverPayout.amount > 0 && isCurrentMonth && !isPast) {
-    bgClass =
-      'bg-gradient-to-br from-amber-50/40 to-yellow-50/30 dark:from-amber-950/20 dark:to-yellow-950/15'
   } else if (isPayday && isCurrentMonth && !isPast) {
     bgClass =
       'bg-gradient-to-br from-emerald-50/30 to-green-50/20 dark:from-emerald-950/15 dark:to-green-950/10'
@@ -392,8 +380,8 @@ export function CalendarDay({ date, currentMonth, onDayClick }: Props) {
         calendar-day group relative p-1.5 min-h-[64px] lg:min-h-[5rem] border-r border-b
         ${borderClass}
         ${bgClass}
-        ${!isCurrentMonth ? 'opacity-[0.08]' : ''}
-        ${isPast && isCurrentMonth ? 'opacity-50' : ''}
+        ${!isCurrentMonth ? 'opacity-[0.08] [--own:0.08]' : ''}
+        ${isPast && isCurrentMonth ? 'opacity-50 [--own:0.5]' : ''}
         ${canClick ? 'cursor-pointer hover:bg-blue-50/60 dark:hover:bg-blue-900/15' : 'cursor-default'}
         transition-colors duration-75
       `}
@@ -404,30 +392,30 @@ export function CalendarDay({ date, currentMonth, onDayClick }: Props) {
       <div className="flex items-center justify-between">
         <span
           className={`
-            inline-flex items-center justify-center w-6 h-6 text-xs sm:w-8 sm:h-8 sm:text-base font-bold rounded-full
-            ${isToday ? 'bg-blue-600 text-white shadow-sm shadow-blue-500/40' : ''}
+            inline-flex items-center justify-center w-6 h-6 max-[374px]:-ml-1 text-xs min-[375px]:text-[13px] sm:w-8 sm:h-8 sm:text-base font-bold rounded-full
+            ${isToday ? 'bg-blue-600 text-white' : ''}
             ${isWeekend && !isToday && isCurrentMonth ? 'text-gray-400 dark:text-gray-500' : ''}
           `}
         >
           {format(date, 'd')}
         </span>
-        {/* Indicator icons — decorative; the cell's aria-label already
+        {/* Indicator icons, decorative; the cell's aria-label already
             announces holiday/payday/vacation status, so hide these from AT. */}
-        <div className="flex items-center gap-0.5" aria-hidden="true">
+        {/* A phone's day holds one mark: whichever comes first here. The rest
+            shows when the day is opened. */}
+        <div className="flex items-center gap-0.5 max-sm:[&>*+*]:hidden" aria-hidden="true">
           {isHolidayDay && isCurrentMonth && (
-            <span className="text-sm leading-none">{getHolidayEmoji(holidayName!)}</span>
+            <span className="text-[13px] sm:text-base leading-none">
+              {getHolidayEmoji(holidayName!)}
+            </span>
           )}
           {isPayday && isCurrentMonth && !isPast && (
-            <span className="text-sm leading-none">💰</span>
+            <span className="text-[13px] sm:text-base leading-none">💰</span>
           )}
-          {carryoverPayout && isCurrentMonth && !isPast && (
+          {carryoverPayout && carryoverPayout.amount > 0 && isCurrentMonth && !isPast && (
             <span
-              className="text-sm leading-none"
-              title={
-                carryoverPayout.amount > 0
-                  ? `Vacation carryover payout — ${fmt(carryoverPayout.amount)} hrs paid out`
-                  : 'Vacation carryover payout date (no excess this year)'
-              }
+              className="text-[13px] sm:text-base leading-none"
+              title={`Vacation carryover payout, ${fmt(carryoverPayout.amount)} hrs paid out`}
             >
               💵
             </span>
@@ -448,26 +436,26 @@ export function CalendarDay({ date, currentMonth, onDayClick }: Props) {
         </div>
       </div>
 
-      {/* Lock toggle — bottom-left corner */}
+      {/* Lock toggle, bottom-left corner */}
       {isPlannedVacation && !isWeekend && !isHolidayDay && isCurrentMonth && plannedVacation && (
         <button
           onClick={(e) => {
             e.stopPropagation()
             updateVacation(plannedVacation.id, { locked: !isLocked })
           }}
-          className={`absolute bottom-1 left-1 p-1.5 lg:p-0.5 rounded transition-all ${
+          className={`absolute left-1 p-1.5 lg:p-0.5 rounded transition-all bottom-1 max-sm:bottom-5 ${isLocked ? '' : 'max-sm:hidden'} ${
             isLocked
               ? 'text-amber-500 hover:text-amber-400 hover:bg-amber-500/15'
               : 'text-gray-400/70 dark:text-gray-500/70 hover:text-gray-600 dark:hover:text-gray-300 hover:bg-gray-500/10 opacity-100 lg:opacity-0 lg:group-hover:opacity-100'
           }`}
-          title={isLocked ? 'Locked — click to unlock' : 'Click to lock this time off'}
+          title={isLocked ? 'Locked, click to unlock' : 'Click to lock this time off'}
           aria-label={isLocked ? 'Unlock this time off' : 'Lock this time off'}
         >
-          {isLocked ? <Lock className="w-3 h-3" /> : <Unlock className="w-3 h-3" />}
+          {isLocked ? <Lock className="w-3.5 h-3.5" /> : <Unlock className="w-3.5 h-3.5" />}
         </button>
       )}
 
-      {/* Time-off indicator — centered in cell */}
+      {/* Time-off indicator, centered in cell */}
       {isPlannedVacation && !isWeekend && !isHolidayDay && isCurrentMonth && !isPast && (
         <div className="calendar-time-indicator absolute inset-x-2 top-7 sm:top-9 bottom-7 flex flex-col items-center justify-center pointer-events-none">
           {isPartialDay ? (
@@ -497,13 +485,13 @@ export function CalendarDay({ date, currentMonth, onDayClick }: Props) {
         </div>
       )}
 
-      {/* Balance badge — bottom right, hidden on holidays to avoid overlap
+      {/* Balance badge, bottom right, hidden on holidays to avoid overlap
           with the holiday-name label (no balance change happens on a holiday
           anyway, so there's nothing useful to show). */}
       {isCurrentMonth && projectedBalance !== null && !isPast && !isWeekend && !isHolidayDay && (
-        <div className="absolute bottom-1 right-1">
+        <div className="absolute bottom-1 right-1 max-[374px]:right-0.5">
           <span
-            className={`text-[9px] px-1 py-0 sm:text-sm sm:px-1.5 sm:py-0.5 tabular-nums font-bold rounded ${
+            className={`text-[10px] px-px min-[375px]:px-1 py-0 sm:text-sm sm:px-1.5 sm:py-0.5 tabular-nums font-bold rounded ${
               isUnaffordable
                 ? 'bg-red-100 dark:bg-red-900/50 text-red-600 dark:text-red-400'
                 : 'bg-gray-100/80 dark:bg-gray-800/60 text-gray-500 dark:text-gray-400'
@@ -514,10 +502,11 @@ export function CalendarDay({ date, currentMonth, onDayClick }: Props) {
         </div>
       )}
 
-      {/* Holiday name — bottom, full width since the balance badge is hidden */}
+      {/* Holiday name, bottom, full width since the balance badge is hidden */}
       {isHolidayDay && isCurrentMonth && (
         <div className="absolute bottom-0.5 left-1 right-1 text-[11px] text-amber-600 dark:text-amber-300 truncate font-bold drop-shadow-sm">
-          {holidayName}
+          <span className="sm:hidden">Off</span>
+          <span className="max-sm:hidden">{shortHoliday(holidayName!)}</span>
         </div>
       )}
     </div>

@@ -19,16 +19,16 @@ for (const invalidTime of [false, true]) {
     page.on('pageerror', (error) => errors.push(error.message))
     await page.goto('./')
     await page.getByRole('button', { name: 'Open settings', exact: true }).click()
-    await page.getByRole('button', { name: 'Data', exact: true }).click()
-    await expect(page.getByText(/Importing again may create duplicates/)).toBeVisible()
-    await expect(page.getByText(/Never clear a calendar containing other appointments/)).toBeVisible()
+    await page.getByRole('tab', { name: 'Data', exact: true }).click()
+    await expect(page.getByText(/later changes don’t follow/)).toBeVisible()
+    await expect(page.getByText(/empty only that one before you import again/)).toBeVisible()
     if (invalidTime) {
-      await page.getByRole('button', { name: 'Export to calendar (.ics)', exact: true }).click()
+      await page.getByRole('button', { name: 'Download for your calendar', exact: true }).click()
       await expect(page.getByText(/does not exist in America\/New_York/)).toBeVisible()
       expect(await page.evaluate(() => JSON.parse(localStorage.getItem('schedule-planner-state-v2')!).profile.lastExportDate)).toBeUndefined()
     } else {
       const download = page.waitForEvent('download')
-      await page.getByRole('button', { name: 'Export to calendar (.ics)', exact: true }).click()
+      await page.getByRole('button', { name: 'Download for your calendar', exact: true }).click()
       const file = await download
       const contents = await readFile((await file.path())!, 'utf8')
       const event = contents.split('BEGIN:VEVENT').find((entry) => entry.includes('UID:vacation-calendar-fixture@'))!
@@ -43,7 +43,7 @@ for (const invalidTime of [false, true]) {
       const followingPayday = paydays.find((entry) => entry.includes('UID:payday-20261023@'))!
       expect(followingPayday).toContain('SUMMARY:💰 Payday (+4.62 hrs vacation)')
       expect(await page.evaluate(() => JSON.parse(localStorage.getItem('schedule-planner-state-v2')!).profile.currentVacationHours)).toBe(40)
-      await expect(page.getByText(/Calendar snapshot exported/)).toBeVisible()
+      await expect(page.getByText(/Calendar file saved/)).toBeVisible()
     }
     expect(errors).toEqual([])
   })

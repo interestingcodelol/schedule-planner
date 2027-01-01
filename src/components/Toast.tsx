@@ -22,25 +22,25 @@ export function InlineToast() {
   // (Settings, day popovers, etc. sit at z-50). Anchoring this inline in the
   // header meant any toast fired from within a modal appeared behind it.
   return createPortal(
-    <div className="fixed bottom-4 left-1/2 -translate-x-1/2 z-40 flex items-center gap-2 px-4 py-2 rounded-xl bg-white dark:bg-gray-800 text-sm shadow-2xl ring-1 ring-black/10 dark:ring-white/10 animate-slide-up max-w-[calc(100vw-2rem)]">
-      <span className="min-w-0 break-words text-gray-700 dark:text-gray-200">{toast.message}</span>
+    <div className="toast fixed left-1/2 -translate-x-1/2 z-[60] flex items-center pl-4 rounded-xl bg-white dark:bg-gray-900 border border-gray-300 dark:border-gray-600 text-sm leading-snug shadow-2xl animate-slide-up w-max max-w-[calc(100vw-2rem)]">
+      <span className="min-w-0 break-words py-3">{toast.message}</span>
       {toast.action && (
         <button
           onClick={() => {
             toast.action!.onClick()
             dismiss()
           }}
-          className="text-blue-500 hover:text-blue-400 font-semibold whitespace-nowrap transition-colors"
+          className="min-h-11 pl-4 pr-1 text-blue-600 dark:text-blue-400 font-semibold whitespace-nowrap"
         >
           {toast.action.label}
         </button>
       )}
       <button
         onClick={dismiss}
-        className="text-gray-400 hover:text-gray-600 dark:hover:text-gray-200 shrink-0 transition-colors"
+        className="w-11 h-11 flex items-center justify-center text-gray-500 dark:text-gray-400 hover:text-gray-900 dark:hover:text-white shrink-0"
         aria-label="Dismiss"
       >
-        <X className="w-3.5 h-3.5" />
+        <X size={18} />
       </button>
     </div>,
     document.body,
