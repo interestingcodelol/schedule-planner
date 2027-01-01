@@ -16,8 +16,10 @@ function start(net: (url: string) => Promise<Response>) {
     },
     keys: async () => [...stores.keys()],
     delete: async (n: string) => stores.delete(n),
-    match: async (r: string | Request, o?: { cacheName: string }) => {
-      for (const [n, s] of stores) if (!o || o.cacheName === n) { const hit = s.get(abs(r)); if (hit) return hit.clone() }
+    // Like a host that answers with "Vary: Origin": only found when that is ignored.
+    match: async (r: string | Request, o: { cacheName?: string; ignoreVary?: boolean } = {}) => {
+      if (!o.ignoreVary) return undefined
+      for (const [n, s] of stores) if (!o.cacheName || o.cacheName === n) { const hit = s.get(abs(r)); if (hit) return hit.clone() }
     },
   }
   const on: Record<string, Handler> = {}

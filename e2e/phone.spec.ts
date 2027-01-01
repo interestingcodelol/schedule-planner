@@ -158,8 +158,11 @@ test('it opens without a signal once it was open with one', async ({ page, conte
   test.skip(/iphone/.test(info.project.name), 'Offline pages need a real Safari')
   await page.evaluate(() => navigator.serviceWorker.ready)
   await expect.poll(() => page.evaluate(async () => (await caches.keys()).length)).toBeGreaterThan(0)
+  const missing: string[] = []
+  page.on('requestfailed', (r) => missing.push(r.url()))
   await context.setOffline(true)
   await page.goto('/')
   await expect(page.getByLabel('Available now: 116.75 hours')).toBeVisible()
+  expect(missing.filter((u) => u.includes('/assets/'))).toEqual([])
   await context.setOffline(false)
 })

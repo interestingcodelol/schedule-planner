@@ -11,6 +11,9 @@ export function serviceWorkerSource(build: string, files: string[]): string {
 const FILES = ${JSON.stringify(files)}
 const BASE = new URL('./', self.location).pathname
 const WAIT = 3000
+// A file is the same for whoever asks, also when the host says it may differ
+// by the asking page (Vary: Origin): then a kept one would never be found.
+const ANY = { ignoreVary: true }
 
 self.addEventListener('install', (event) => {
   event.waitUntil(caches.open(CACHE).then((c) => c.addAll(['./', ...FILES])).then(() => self.skipWaiting()))
@@ -27,7 +30,7 @@ self.addEventListener('activate', (event) => {
 })
 
 async function open(request) {
-  const kept = await caches.match('./', { cacheName: CACHE })
+  const kept = await caches.match('./', { cacheName: CACHE, ...ANY })
   const fresh = fetch(request)
   if (!kept) return fresh
   const late = new Promise((done) => setTimeout(() => done(kept), WAIT))
@@ -44,7 +47,7 @@ self.addEventListener('fetch', (event) => {
   }
   // Built files have their content in their name, so a kept one is never old.
   if (url.pathname.startsWith(BASE + 'assets/')) {
-    event.respondWith(caches.match(request).then((hit) => hit || fetch(request)))
+    event.respondWith(caches.match(request, ANY).then((hit) => hit || fetch(request)))
   }
 })
 `

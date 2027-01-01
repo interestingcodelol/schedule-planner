@@ -190,6 +190,7 @@ test('compact layout matches original density', async ({ page, browser }, info) 
     Array.from(el.children).map((card) => ({
       width: card.getBoundingClientRect().width,
       height: card.getBoundingClientRect().height,
+      top: card.getBoundingClientRect().top,
     })),
   )
   const equalWidthCards = info.project.name === 'desktop' ? sizes : sizes.slice(1)
@@ -197,9 +198,13 @@ test('compact layout matches original density', async ({ page, browser }, info) 
     Math.max(...equalWidthCards.map((s) => s.width)) -
       Math.min(...equalWidthCards.map((s) => s.width)),
   ).toBeLessThanOrEqual(1)
-  expect(
-    Math.max(...sizes.map((s) => s.height)) - Math.min(...sizes.map((s) => s.height)),
-  ).toBeLessThanOrEqual(1)
+  // Cards beside each other are equally high; on a phone a row may need a line more than the next.
+  for (const top of new Set(sizes.map((s) => Math.round(s.top)))) {
+    const row = sizes.filter((s) => Math.round(s.top) === top)
+    expect(
+      Math.max(...row.map((s) => s.height)) - Math.min(...row.map((s) => s.height)),
+    ).toBeLessThanOrEqual(1)
+  }
   await page.screenshot({
     path: info.outputPath('compact-revised-viewport.png'),
     animations: 'disabled',
