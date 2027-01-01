@@ -1,28 +1,11 @@
 import { getNowInZone } from '../lib/timeUtils'
 import { useEffect, useRef, useState } from 'react'
-import {
-  differenceInDays,
-  endOfYear,
-  format,
-  getDay,
-  isBefore,
-  parseISO,
-  startOfDay,
-} from 'date-fns'
-import {
-  AlertTriangle,
-  CalendarDays,
-  CheckCircle,
-  Lock,
-  Pencil,
-  Trash2,
-  Unlock,
-  X,
-  XCircle,
-} from 'lucide-react'
+import { differenceInDays, endOfYear, format, isBefore, parseISO, startOfDay } from 'date-fns'
+import { CalendarDays } from 'lucide-react'
 import { useAppState } from '../context'
 import { analyzeTripImpact, countWorkDays } from '../lib/projection'
 import type { AppState, PlannedVacation } from '../lib/types'
+import { daysAway } from '../lib/nextTimeOff'
 import { showToast } from '../lib/toastBus'
 
 const SOURCE_LABELS: Record<string, string> = {
@@ -33,13 +16,36 @@ const SOURCE_LABELS: Record<string, string> = {
 }
 
 const EMOJI_OPTIONS = [
-  '🌴', '✨', '🎉', '😎', '⏰', '🏖️', '🎄', '🏥', '✈️', '🎓',
-  '💼', '🏠', '🎮', '🧘', '🏕️', '🎵', '🚗', '👶', '🐾', '💤',
+  '🌴',
+  '✨',
+  '🎉',
+  '😎',
+  '⏰',
+  '🏖️',
+  '🎄',
+  '🏥',
+  '✈️',
+  '🎓',
+  '💼',
+  '🏠',
+  '🎮',
+  '🧘',
+  '🏕️',
+  '🎵',
+  '🚗',
+  '👶',
+  '🐾',
+  '💤',
 ]
 
 function fmt(n: number): string {
   return Number.isInteger(n) ? String(n) : n.toFixed(2)
 }
+
+const FIELD =
+  'w-full px-3 py-2 text-base sm:text-sm bg-white dark:bg-gray-800/60 border border-gray-200 dark:border-gray-700/60 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500'
+const QUIET = 'bg-gray-100 dark:bg-gray-800 hover:bg-gray-200 dark:hover:bg-gray-700'
+const BUTTON = 'h-11 sm:h-9 px-3 text-sm font-semibold rounded-lg transition-colors'
 
 type Props = {
   vacation: PlannedVacation
@@ -55,7 +61,9 @@ export function UpcomingVacationRow({ vacation, onJump }: Props) {
   const [editEnd, setEditEnd] = useState(vacation.endDate)
   const [editError, setEditError] = useState('')
   const emojiRef = useRef<HTMLSpanElement>(null)
-  const today = startOfDay(parseISO(getNowInZone(state.profile.timezone || 'America/New_York').isoDate))
+  const today = startOfDay(
+    parseISO(getNowInZone(state.profile.timezone || 'America/New_York').isoDate),
+  )
   const start = parseISO(vacation.startDate)
   const end = parseISO(vacation.endDate)
   const isPast = isBefore(end, today)
@@ -94,16 +102,13 @@ export function UpcomingVacationRow({ vacation, onJump }: Props) {
     }
     // Check for collisions with OTHER existing entries (not this one).
     const conflicts = state.plannedVacations.filter(
-      (v) =>
-        v.id !== vacation.id &&
-        v.startDate <= editEnd &&
-        v.endDate >= editStart,
+      (v) => v.id !== vacation.id && v.startDate <= editEnd && v.endDate >= editStart,
     )
     if (conflicts.length > 0) {
       setEditError(
         `Overlaps with ${conflicts.length} existing entr${
           conflicts.length === 1 ? 'y' : 'ies'
-        } — remove or merge those first`,
+        }, remove or merge those first`,
       )
       return
     }
@@ -148,47 +153,48 @@ export function UpcomingVacationRow({ vacation, onJump }: Props) {
   // Project across this trip AND every later planned entry (forward horizon),
   // so a trip that fits itself but pushes a LATER trip into deficit is not
   // mislabeled "Affordable". Mirrors VacationPlanner's three-state logic.
-  const latestPlannedEnd = stateWithoutThis.plannedVacations.reduce<Date>(
-    (latest, v) => {
-      const e = parseISO(v.endDate)
-      return e > latest ? e : latest
-    },
-    end,
-  )
+  const latestPlannedEnd = stateWithoutThis.plannedVacations.reduce<Date>((latest, v) => {
+    const e = parseISO(v.endDate)
+    return e > latest ? e : latest
+  }, end)
   const horizon = endOfYear(start) > latestPlannedEnd ? endOfYear(start) : latestPlannedEnd
   const impact = analyzeTripImpact(stateWithoutThis, vacation, horizon)
-  const affordable =
-    impact.tripItselfShortfall === 0 && impact.downstreamShortfall === 0
-  const conflictsLater =
-    impact.tripItselfShortfall === 0 && impact.downstreamShortfall > 0
+  const conflictsLater = impact.tripItselfShortfall === 0 && impact.downstreamShortfall > 0
   const balanceOnStart = impact.balanceBeforeTrip
   const balanceAfterTrip = impact.balanceAfterTrip
-  // For an ongoing trip, already-recorded days are in the starting balance.
-  // They are not future hours earned during the remaining trip.
-  const remainingHours = Math.max(0, hoursNeeded - (vacation.appliedDeductions ?? []).reduce((sum, row) => sum + row.hours, 0))
-  const replenishedDuringTrip = Math.max(0, balanceAfterTrip + remainingHours - balanceOnStart)
 
   const sourceLabel = SOURCE_LABELS[vacation.hourSource] || ''
+  const oneDay = vacation.startDate === vacation.endDate
+  const year = start.getFullYear() !== today.getFullYear() ? `, ${start.getFullYear()}` : ''
+  const when = [
+    oneDay
+      ? `${format(start, 'EEE, MMM d')}${year}`
+      : `${format(start, 'MMM d')} to ${format(end, 'MMM d')}${year}`,
+    ...(isPast ? [] : [daysAway(daysUntil)]),
+  ].join(', ')
+  const meta = [
+    ...(oneDay ? [] : [`${workDays} day${workDays !== 1 ? 's' : ''}`]),
+    `${fmt(hoursNeeded)} hrs${isPartial && !oneDay ? ` (${fmt(hrsPerDay)} a day)` : ''}${sourceLabel ? ` ${sourceLabel.toLowerCase()}` : ''}`,
+    ...(vacation.locked ? ['locked'] : []),
+  ].join(', ')
+  const problem = isPast
+    ? null
+    : impact.tripItselfShortfall > 0
+      ? `${fmt(impact.tripItselfShortfall)} hrs short`
+      : conflictsLater
+        ? `Leaves a later trip ${fmt(impact.downstreamShortfall)} hrs short`
+        : null
+  const balance = `${fmt(balanceOnStart)} hrs before, ${fmt(balanceAfterTrip)} hrs after`
 
-  let defaultEmoji = ''
-  if (workDays >= 5) defaultEmoji = '🌴'
-  else if (workDays >= 3) defaultEmoji = '✨'
-  else if (workDays === 1 && (getDay(start) === 5 || getDay(start) === 1)) defaultEmoji = '🎉'
-  else if (isPartial) defaultEmoji = '⏰'
-  const displayEmoji = vacation.customEmoji || defaultEmoji
-
-  const metaParts: string[] = []
-  metaParts.push(`${workDays} day${workDays !== 1 ? 's' : ''}`)
-  if (isPartial) {
-    metaParts.push(`${fmt(hoursNeeded)} hrs (${fmt(hrsPerDay)}h/day)`)
-  } else {
-    metaParts.push(`${fmt(hoursNeeded)} hrs`)
-  }
-  if (sourceLabel) metaParts.push(sourceLabel)
-  if (!isPast && daysUntil > 0) {
-    metaParts.push(`${daysUntil}d away`)
-  } else if (daysUntil === 0) {
-    metaParts.push('today')
+  const toggleLock = () => updateVacation(vacation.id, { locked: !vacation.locked })
+  const remove = () => {
+    const deleted = { ...vacation }
+    removeVacation(vacation.id)
+    showToast({
+      message: 'Time off removed',
+      action: { label: 'Undo', onClick: () => addVacation(deleted) },
+      duration: 5000,
+    })
   }
 
   const handleRowClick = () => onJump?.(start)
@@ -212,196 +218,141 @@ export function UpcomingVacationRow({ vacation, onJump }: Props) {
             }
           : undefined
       }
-      className={`px-5 py-3 group transition-colors ${
+      className={`px-5 py-3 transition-colors ${
         isPast ? 'opacity-40' : ''
       } ${onJump ? 'cursor-pointer hover:bg-gray-50/50 dark:hover:bg-gray-800/20' : ''}`}
       title={onJump ? `Jump to ${format(start, 'MMM d')} on the calendar` : undefined}
     >
-      <div className="flex items-start justify-between gap-2">
-        <div className="flex items-start gap-2 min-w-0">
-          <CalendarDays className="w-4 h-4 mt-0.5 shrink-0 text-blue-500" />
-          <div className="min-w-0">
-            <div className="text-sm font-semibold flex items-center gap-1">
-              {displayEmoji && (
-                <span className="relative" ref={emojiRef}>
-                  <button
-                    onClick={(e) => {
-                      e.stopPropagation()
-                      setShowEmojiPicker(!showEmojiPicker)
-                    }}
-                    className="hover:scale-125 active:scale-95 transition-transform cursor-pointer"
-                    title="Click to change emoji"
-                  >
-                    {displayEmoji}
-                  </button>
-                  {showEmojiPicker && (
-                    <div
-                      className="absolute top-7 left-0 z-20 glass-card rounded-xl shadow-xl p-2 grid grid-cols-5 gap-1 w-48 max-w-[calc(100vw-2rem)] animate-in fade-in zoom-in-95 duration-150"
-                      onClick={(e) => e.stopPropagation()}
-                    >
-                      {EMOJI_OPTIONS.map((emoji) => (
-                        <button
-                          key={emoji}
-                          onClick={(e) => {
-                            e.stopPropagation()
-                            updateVacation(vacation.id, { customEmoji: emoji })
-                            setShowEmojiPicker(false)
-                          }}
-                          className="text-lg hover:bg-gray-100 dark:hover:bg-gray-700/60 hover:scale-110 active:scale-90 rounded-lg p-1 transition-all"
-                        >
-                          {emoji}
-                        </button>
-                      ))}
-                      {vacation.customEmoji && (
-                        <button
-                          onClick={(e) => {
-                            e.stopPropagation()
-                            updateVacation(vacation.id, { customEmoji: undefined })
-                            setShowEmojiPicker(false)
-                          }}
-                          className="col-span-5 text-xs text-gray-400 hover:text-gray-600 dark:hover:text-gray-300 mt-1 py-1"
-                        >
-                          Reset to default
-                        </button>
-                      )}
-                    </div>
-                  )}
-                </span>
-              )}
-              <span>
-                {format(start, 'MMM d')}
-                {vacation.startDate !== vacation.endDate && ` — ${format(end, 'MMM d')}`}
-                {start.getFullYear() !== today.getFullYear() && `, ${start.getFullYear()}`}
-              </span>
-            </div>
-            {vacation.note && (
-              <div className="text-sm text-gray-500 dark:text-gray-400 mt-0.5 truncate">
-                {vacation.note}
-              </div>
-            )}
-            <div className="text-sm text-gray-400 dark:text-gray-500 mt-0.5">
-              {metaParts.join(' · ')}
-            </div>
-          </div>
-        </div>
-        <div className="flex items-center gap-1 shrink-0 opacity-60 group-hover:opacity-100 transition-opacity">
-          {!isPast && (
-            <span
-              className="cursor-help"
-              title={
-                affordable
-                  ? `Affordable\n${fmt(balanceOnStart)} hrs at start of ${format(start, 'MMM d')}\n${fmt(balanceAfterTrip)} hrs left after ${format(end, 'MMM d')}\n${fmt(hoursNeeded)} hrs needed${
-                      replenishedDuringTrip > 0 && balanceOnStart < hoursNeeded
-                        ? `\n+${fmt(replenishedDuringTrip)} hrs added during trip (e.g. Jan 1 sick grant)`
-                        : ''
-                    }`
-                  : conflictsLater
-                    ? `Fits, but leaves you short for a later trip\n${fmt(balanceAfterTrip)} hrs left after ${format(end, 'MMM d')}\n${fmt(impact.downstreamShortfall)} hrs short for a later planned trip`
-                    : `Not enough\n${fmt(balanceOnStart)} hrs at start of ${format(start, 'MMM d')}\n${fmt(hoursNeeded)} hrs needed (${fmt(impact.tripItselfShortfall)} short)`
-              }
-            >
-              {affordable ? (
-                <CheckCircle className="w-4 h-4 text-emerald-500" />
-              ) : conflictsLater ? (
-                <AlertTriangle className="w-4 h-4 text-amber-500" />
-              ) : (
-                <XCircle className="w-4 h-4 text-red-500" />
-              )}
-            </span>
-          )}
-          {!vacation.locked && !isPast && (
-            <button
-              onClick={(e) => {
-                e.stopPropagation()
-                enterEdit()
-              }}
-              className="p-2 rounded-lg text-gray-400 hover:text-blue-500 hover:bg-blue-50 dark:hover:bg-blue-900/20 active:scale-90 transition-all"
-              title="Edit dates"
-            >
-              <Pencil className="w-3.5 h-3.5" />
-            </button>
-          )}
+      <div className="flex items-start gap-3">
+        <span className="relative shrink-0" ref={emojiRef}>
           <button
             onClick={(e) => {
               e.stopPropagation()
-              updateVacation(vacation.id, { locked: !vacation.locked })
+              setShowEmojiPicker(!showEmojiPicker)
             }}
-            className="p-2 rounded-lg text-gray-400 hover:text-gray-600 dark:hover:text-gray-200 hover:bg-gray-100 dark:hover:bg-gray-800/60 active:scale-90 transition-all"
-            title={vacation.locked ? 'Unlock' : 'Lock'}
+            className="flex items-center justify-center w-11 h-11 -m-3 text-lg leading-none"
+            title="Choose a picture"
+            aria-label="Choose a picture"
           >
-            {vacation.locked ? <Lock className="w-3.5 h-3.5" /> : <Unlock className="w-3.5 h-3.5" />}
+            {vacation.customEmoji ?? <CalendarDays className="w-5 h-5 text-blue-500" aria-hidden />}
           </button>
-          {!vacation.locked && (
-            <button
-              onClick={(e) => {
-                e.stopPropagation()
-                const deleted = { ...vacation }
-                removeVacation(vacation.id)
-                showToast({
-                  message: 'Time off removed',
-                  action: {
-                    label: 'Undo',
-                    onClick: () => addVacation(deleted),
-                  },
-                  duration: 5000,
-                })
-              }}
-              className="p-2 rounded-lg text-gray-400 hover:text-red-500 hover:bg-red-50 dark:hover:bg-red-900/20 active:scale-90 transition-all"
-              title="Delete"
+          {showEmojiPicker && (
+            <div
+              className="absolute top-7 left-0 z-20 bg-white dark:bg-gray-800 border border-gray-200 dark:border-gray-700 rounded-xl shadow-xl p-2 grid grid-cols-5 gap-1 w-60 sm:w-48 max-w-[calc(100vw-2rem)] animate-fade-in"
+              onClick={(e) => e.stopPropagation()}
             >
-              <Trash2 className="w-3.5 h-3.5" />
-            </button>
+              {EMOJI_OPTIONS.map((emoji) => (
+                <button
+                  key={emoji}
+                  onClick={(e) => {
+                    e.stopPropagation()
+                    updateVacation(vacation.id, { customEmoji: emoji })
+                    setShowEmojiPicker(false)
+                  }}
+                  className="max-sm:h-11 text-lg hover:bg-gray-100 dark:hover:bg-gray-700/60 hover:scale-110 active:scale-90 rounded-lg p-1 transition-all"
+                >
+                  {emoji}
+                </button>
+              ))}
+              {vacation.customEmoji && (
+                <button
+                  onClick={(e) => {
+                    e.stopPropagation()
+                    updateVacation(vacation.id, { customEmoji: undefined })
+                    setShowEmojiPicker(false)
+                  }}
+                  className="col-span-5 text-xs text-gray-400 hover:text-gray-600 dark:hover:text-gray-300 mt-1 py-1"
+                >
+                  No picture
+                </button>
+              )}
+            </div>
+          )}
+        </span>
+        <div className="min-w-0 flex-1">
+          <div className="text-sm font-semibold truncate">{vacation.note || 'Time off'}</div>
+          <div className="text-sm text-gray-500 dark:text-gray-400">{when}</div>
+          <div className="text-sm text-gray-500 dark:text-gray-400">{meta}</div>
+          {problem && (
+            <div
+              className={`text-sm font-medium ${
+                conflictsLater
+                  ? 'text-amber-700 dark:text-amber-400'
+                  : 'text-red-600 dark:text-red-400'
+              }`}
+            >
+              {problem}
+            </div>
           )}
         </div>
+        {!isEditing && (
+          <button
+            onClick={(e) => {
+              e.stopPropagation()
+              enterEdit()
+            }}
+            className="shrink-0 h-11 px-3 -my-3 -mr-3 text-sm font-semibold text-blue-600 dark:text-blue-400 hover:underline underline-offset-4"
+            aria-label={`Edit ${vacation.note || 'time off'}, ${when}`}
+          >
+            Edit
+          </button>
+        )}
       </div>
 
       {isEditing && (
         <div
-          className="mt-2.5 rounded-lg bg-gray-50 dark:bg-gray-800/40 border border-gray-200/60 dark:border-gray-700/40 p-2.5 space-y-2 animate-fade-in"
+          className="mt-3 space-y-3 cursor-default animate-fade-in"
           onClick={(e) => e.stopPropagation()}
         >
-          <div className="grid grid-cols-2 gap-2">
-            <div>
-              <label className="block text-[10px] font-bold uppercase tracking-wider text-gray-400 dark:text-gray-500 mb-1">
-                Start
-              </label>
-              <input
-                type="date"
-                value={editStart}
-                onChange={(e) => setEditStart(e.target.value)}
-                className="w-full px-2 py-1.5 text-sm bg-white dark:bg-gray-800/60 border border-gray-200 dark:border-gray-700/60 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500"
-              />
-            </div>
-            <div>
-              <label className="block text-[10px] font-bold uppercase tracking-wider text-gray-400 dark:text-gray-500 mb-1">
-                End
-              </label>
-              <input
-                type="date"
-                value={editEnd}
-                onChange={(e) => setEditEnd(e.target.value)}
-                min={editStart || undefined}
-                className="w-full px-2 py-1.5 text-sm bg-white dark:bg-gray-800/60 border border-gray-200 dark:border-gray-700/60 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500"
-              />
-            </div>
-          </div>
-          {editError && (
-            <p className="text-xs text-red-500 dark:text-red-400">{editError}</p>
+          {!vacation.locked && !isPast && (
+            <>
+              <div className="grid grid-cols-1 min-[360px]:grid-cols-2 gap-2">
+                <label className="text-sm text-gray-500 dark:text-gray-400 space-y-1">
+                  <span>Start</span>
+                  <input
+                    type="date"
+                    value={editStart}
+                    onChange={(e) => setEditStart(e.target.value)}
+                    className={FIELD}
+                  />
+                </label>
+                <label className="text-sm text-gray-500 dark:text-gray-400 space-y-1">
+                  <span>End</span>
+                  <input
+                    type="date"
+                    value={editEnd}
+                    onChange={(e) => setEditEnd(e.target.value)}
+                    min={editStart || undefined}
+                    className={FIELD}
+                  />
+                </label>
+              </div>
+              {editError && <p className="text-sm text-red-600 dark:text-red-400">{editError}</p>}
+            </>
           )}
+          <p className="text-sm text-gray-500 dark:text-gray-400">{balance}</p>
           <div className="flex gap-2">
-            <button
-              onClick={cancelEdit}
-              className="px-3 py-1.5 text-xs font-semibold text-gray-500 dark:text-gray-400 hover:text-gray-700 dark:hover:text-gray-200 hover:bg-gray-100 dark:hover:bg-gray-800/60 border border-gray-200 dark:border-gray-700/60 rounded-lg transition-colors flex items-center gap-1"
-            >
-              <X className="w-3 h-3" />
-              Cancel
+            {!vacation.locked && !isPast && (
+              <button
+                onClick={saveEdit}
+                className={`${BUTTON} flex-1 bg-blue-600 hover:bg-blue-500 text-white`}
+              >
+                Save
+              </button>
+            )}
+            <button onClick={toggleLock} className={`${BUTTON} ${QUIET}`}>
+              {vacation.locked ? 'Unlock' : 'Lock'}
             </button>
-            <button
-              onClick={saveEdit}
-              className="flex-1 flex items-center justify-center gap-1 px-3 py-1.5 text-xs font-semibold bg-blue-600 hover:bg-blue-500 active:scale-[0.98] text-white rounded-lg transition-colors"
-            >
-              <Pencil className="w-3 h-3" />
-              Save dates
+            {!vacation.locked && (
+              <button
+                onClick={remove}
+                className={`${BUTTON} ${QUIET} text-red-600 dark:text-red-400`}
+              >
+                Delete
+              </button>
+            )}
+            <button onClick={cancelEdit} className={`${BUTTON} ${QUIET}`}>
+              Close
             </button>
           </div>
         </div>

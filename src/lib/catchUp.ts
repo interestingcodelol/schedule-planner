@@ -8,10 +8,8 @@ import {
   startOfDay,
 } from 'date-fns'
 import type {
-  AccrualTier,
   AppliedTimeOffDeduction,
   AppState,
-  PolicyConfig,
   UserProfile,
 } from './types'
 import {
@@ -22,6 +20,7 @@ import {
   payoutsSettledThrough,
   firstPaydayOnOrAfter,
   getScheduledDeductions,
+  computeCarryoverCap,
   newYearAccrualThrough,
 } from './projection'
 import { getNowInZone } from './timeUtils'
@@ -63,19 +62,6 @@ export type CatchUpResult = {
 }
 
 type Pools = { vacation: number; sick: number; bank: number }
-
-function computeCarryoverCap(policy: PolicyConfig, tier: AccrualTier): number | null {
-  switch (policy.carryoverCapStrategy) {
-    case 'unlimited':
-      return null
-    case 'fixed_hours':
-      return policy.carryoverFixedCap ?? 0
-    case 'annual_accrual': {
-      const periodsPerYear = Math.round(365 / policy.payPeriodLengthDays)
-      return tier.hoursPerPayPeriod * periodsPerYear
-    }
-  }
-}
 
 /**
  * Subtract `hours` from the appropriate pool(s) and return the per-pool
@@ -524,17 +510,10 @@ export function summarizeCatchUp(events: CatchUpEvent[]): string {
   }
   for (const e of events) totals[e.pool] += e.delta
 
-  const parts: string[] = []
-  const fmtDelta = (n: number) => {
-    const sign = n >= 0 ? '+' : '−'
-    const abs = Math.abs(n)
-    return `${sign}${Number.isInteger(abs) ? abs : abs.toFixed(2)}`
+  const say = (n: number, word: string) => {
+    const h = Math.round(Math.abs(n) * 100) / 100
+    return h ? `${h} ${word} hour${h === 1 ? '' : 's'} ${n > 0 ? 'added' : 'taken off'}` : ''
   }
-  if (totals.vacation !== 0) parts.push(`${fmtDelta(totals.vacation)} vac`)
-  if (totals.sick !== 0) parts.push(`${fmtDelta(totals.sick)} sick`)
-  if (totals.bank !== 0) parts.push(`${fmtDelta(totals.bank)} bank`)
-  if (parts.length === 0) {
-    return `Synced ${events.length} event${events.length === 1 ? '' : 's'}`
-  }
-  return `Synced ${events.length} event${events.length === 1 ? '' : 's'}: ${parts.join(', ')}`
+  const parts = [say(totals.vacation, 'vacation'), say(totals.sick, 'sick'), say(totals.bank, 'bank')].filter(Boolean)
+  return parts.length ? `Since last time: ${parts.join(', ')}` : 'Up to date'
 }

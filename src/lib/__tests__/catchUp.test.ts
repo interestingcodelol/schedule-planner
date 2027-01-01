@@ -518,9 +518,6 @@ describe('summarizeCatchUp', () => {
       { date: '2026-01-01', type: 'sick_grant', pool: 'sick', delta: 40, label: 'b' },
       { date: '2025-12-15', type: 'bank_payout', pool: 'bank', delta: -10, label: 'c' },
     ])
-    expect(result).toMatch(/3 events/)
-    expect(result).toMatch(/vac/)
-    expect(result).toMatch(/sick/)
-    expect(result).toMatch(/bank/)
+    expect(result).toBe('Since last time: 3.08 vacation hours added, 40 sick hours added, 10 bank hours taken off')
   })
 })

@@ -70,6 +70,6 @@ describe('restoring a backup from the welcome screen', () => {
     expect(onRestore).not.toHaveBeenCalled()
     // Back returns to the welcome choices.
     await userEvent.click(screen.getByRole('button', { name: /^back$/i }))
-    expect(screen.getByRole('button', { name: /set up with my info/i })).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: /use my own numbers/i })).toBeInTheDocument()
   })
 })

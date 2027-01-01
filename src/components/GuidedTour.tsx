@@ -1,72 +1,90 @@
 import { useState, useEffect, useCallback, useMemo, useRef } from 'react'
-import { X, ArrowRight, ArrowLeft } from 'lucide-react'
+import { X } from 'lucide-react'
 import { useAppState } from '../context'
+import { placeCard, ringAround, type Box, type Side } from '../lib/tourPlace'
+import { useWide } from '../lib/useWide'
 
 type TourStep = {
   target: string
   title: string
   description: string
-  placement: 'bottom' | 'top' | 'left' | 'right'
+  placement: Side
 }
+const at = (name: string) => `[data-tour="${name}"]`
 
-const ALL_STEPS: TourStep[] = [
+const DESK: TourStep[] = [
   {
-    target: '[data-tour="status-cards"]',
-    title: 'Your Balances at a Glance',
-    description:
-      'Available now includes scheduled time off through today. Open Balance details to see exactly which pools were used. Future plans and accruals are included in the Year-end forecast and chart. The insights bar highlights useful planning reminders.',
+    target: at('status-cards'),
+    title: 'Your hours',
+    description: 'What you have now and what is coming. Press Available now to see how it adds up.',
     placement: 'bottom',
   },
   {
-    target: '[data-tour="calendar"]',
-    title: 'Interactive Calendar',
+    target: at('calendar'),
+    title: 'Your calendar',
     description:
-      'Click any work day to mark it as planned time off. Each day shows your projected balance. Green dots = paydays, amber = holidays. Use arrow keys or buttons to navigate months.',
+      'Press a day to take it off. The small number is the hours you’d have by then.',
     placement: 'right',
   },
   {
-    target: '[data-tour="planner"]',
-    title: 'Time Off Planner',
-    description:
-      'Use the "What-if" planner to check if a trip is affordable. Choose which hour pool to draw from. Green = affordable, red = not yet. You can also use the chat assistant to plan in natural language.',
+    target: at('planner'),
+    title: 'Can I take it?',
+    description: 'Pick your dates. You see yes or not quite, what it costs, and what would work instead.',
     placement: 'left',
   },
   {
-    target: '[data-tour="bank-hours"]',
-    title: 'Bank Hours',
-    description:
-      'Log extra hours you work beyond your regular day. Bank hours can be used for time off and are used first when you select "Auto". Payouts follow the dates configured in your policy.',
-    placement: 'left',
-  },
-  {
-    target: '[data-tour="settings"]',
-    title: 'Customize Everything',
-    description:
-      'Edit your profile, customize accrual tiers and rates, manage holidays, configure bank hours payout, and import/export your data. Re-open this tour anytime with the help button.',
+    target: at('settings'),
+    title: 'The rest',
+    description: 'Your settings and your backup. What’s new and this tour are under Help.',
     placement: 'bottom',
   },
 ]
-
-type Rect = { top: number; left: number; width: number; height: number }
+const PHONE: TourStep[] = [
+  {
+    target: at('status-cards'),
+    title: 'Your hours',
+    description: 'What you have now and what is coming. Tap Available now to see how it adds up.',
+    placement: 'bottom',
+  },
+  {
+    target: at('calendar'),
+    title: 'Your calendar',
+    description: 'Tap a day to take it off. The small number is the hours you’d have by then.',
+    placement: 'bottom',
+  },
+  {
+    target: at('planner'),
+    title: 'Can I take it?',
+    description: 'Pick your dates. You see yes or not quite, and what would work instead.',
+    placement: 'top',
+  },
+  {
+    target: at('bar'),
+    title: 'Always at hand',
+    description: 'Jump to your hours, the calendar, a plan, or everything that is coming up.',
+    placement: 'top',
+  },
+]
 
 export function GuidedTour() {
   const { state, setShowTour } = useAppState()
   // Drop the bank-hours step when bank hours are hidden, so the tour doesn't
   // spotlight a non-existent target.
+  const wide = useWide()
   const steps = useMemo(
     () =>
-      ALL_STEPS.filter(
-        (s) => s.target !== '[data-tour="bank-hours"]' || !state.policy.hideBankHours,
+      (wide ? DESK : PHONE).filter(
+        (s) => s.target !== at('bank-hours') || !state.policy.hideBankHours,
       ),
-    [state.policy.hideBankHours],
+    [wide, state.policy.hideBankHours],
   )
   const [currentStep, setCurrentStep] = useState(0)
   const [tooltipPos, setTooltipPos] = useState({ top: 0, left: 0 })
-  const [spotlightRect, setSpotlightRect] = useState<Rect | null>(null)
+  const [spotlightRect, setSpotlightRect] = useState<Box | null>(null)
 
   const active = state.showTour
+  const dialogRef = useRef<HTMLDivElement>(null)
   const TOOLTIP_W = 400
-  const TOOLTIP_H = 260
   const BORDER_R = 16
 
   const updatePosition = useCallback(() => {
@@ -75,50 +93,27 @@ export function GuidedTour() {
     const el = document.querySelector(step.target)
     if (!el) return
 
-    const rect = el.getBoundingClientRect()
-    const pad = 12
-
-    setSpotlightRect({
-      top: rect.top - pad,
-      left: rect.left - pad,
-      width: rect.width + pad * 2,
-      height: rect.height + pad * 2,
-    })
-
-    let top = 0
-    let left = 0
-    const gap = 20
-
-    switch (step.placement) {
-      case 'bottom':
-        top = rect.bottom + gap
-        left = rect.left + rect.width / 2 - TOOLTIP_W / 2
-        break
-      case 'top':
-        top = rect.top - TOOLTIP_H - gap
-        left = rect.left + rect.width / 2 - TOOLTIP_W / 2
-        break
-      case 'left':
-        top = rect.top
-        left = rect.left - TOOLTIP_W - gap
-        break
-      case 'right':
-        top = rect.top
-        left = rect.right + gap
-        break
+    const screen = { width: window.innerWidth, height: window.innerHeight }
+    // Bank hours stand close to their neighbor, so their ring is tighter.
+    const ring = ringAround(
+      el.getBoundingClientRect(),
+      screen,
+      step.target === at('bank-hours') ? 4 : 6,
+    )
+    setSpotlightRect(ring)
+    const card = {
+      width: Math.min(TOOLTIP_W, screen.width - 24),
+      height: dialogRef.current?.offsetHeight || 260,
     }
-
-    const vw = window.innerWidth
-    const vh = window.innerHeight
-    const tipW = Math.min(TOOLTIP_W, vw - 24)
-    left = Math.max(12, Math.min(left, vw - tipW - 12))
-    top = Math.max(12, Math.min(top, vh - TOOLTIP_H - 12))
-
-    setTooltipPos({ top, left })
+    setTooltipPos(placeCard(ring, card, screen, step.placement))
   }, [active, currentStep, steps])
 
   useEffect(() => {
     if (!active) return
+    // On a phone it goes to the top, so the card fits under it.
+    document
+      .querySelector(steps[currentStep]?.target)
+      ?.scrollIntoView?.({ block: wide ? 'center' : 'start' })
     const timer = setTimeout(updatePosition, 80)
     window.addEventListener('resize', updatePosition)
     window.addEventListener('scroll', updatePosition, true)
@@ -127,7 +122,7 @@ export function GuidedTour() {
       window.removeEventListener('resize', updatePosition)
       window.removeEventListener('scroll', updatePosition, true)
     }
-  }, [updatePosition, active])
+  }, [updatePosition, active, currentStep, steps, wide])
 
   const dismiss = useCallback(() => {
     setShowTour(false)
@@ -136,7 +131,6 @@ export function GuidedTour() {
 
   // Keyboard: Escape closes the tour, focus moves into the step card, and
   // returns to where it was when the tour ends.
-  const dialogRef = useRef<HTMLDivElement>(null)
   const dismissRef = useRef(dismiss)
   useEffect(() => {
     dismissRef.current = dismiss
@@ -216,86 +210,54 @@ export function GuidedTour() {
             width: spotlightRect.width + 4,
             height: spotlightRect.height + 4,
             borderRadius: BORDER_R + 2,
-            border: '2px solid rgba(59, 130, 246, 0.5)',
-            boxShadow: '0 0 24px rgba(59, 130, 246, 0.35), 0 0 60px rgba(59, 130, 246, 0.12)',
+            border: '2px solid rgb(59, 130, 246)',
           }}
         />
       )}
 
       <div
-        className="fixed z-50 rounded-2xl shadow-2xl p-6 outline-none"
+        className="fixed z-50 rounded-2xl bg-white dark:bg-gray-900 border border-gray-200 dark:border-gray-700 shadow-2xl px-5 pt-3 pb-4 sm:pt-5 sm:pb-5 outline-none"
         style={{
           top: tooltipPos.top,
           left: tooltipPos.left,
           width: tipW,
-          backgroundColor: 'rgba(15, 23, 42, 0.95)',
-          border: '1px solid rgba(59, 130, 246, 0.25)',
-          backdropFilter: 'blur(20px)',
-          WebkitBackdropFilter: 'blur(20px)',
         }}
         ref={dialogRef}
         tabIndex={-1}
         role="dialog"
         aria-label={`Tour step ${currentStep + 1} of ${steps.length}`}
       >
-        <div className="flex gap-1.5 mb-4">
-          {steps.map((_, i) => (
-            <div
-              key={i}
-              className={`h-1 flex-1 rounded-full transition-all duration-300 ${
-                i < currentStep
-                  ? 'bg-blue-500'
-                  : i === currentStep
-                    ? 'bg-blue-400 shadow-sm shadow-blue-400/50'
-                    : 'bg-gray-700'
-              }`}
-            />
-          ))}
-        </div>
-
-        <div className="flex items-start justify-between mb-3">
-          <h3 className="text-base font-bold text-white pr-4">{step.title}</h3>
+        <div className="flex items-center justify-between">
+          <p className="text-sm text-gray-500 dark:text-gray-400">
+            {currentStep + 1} of {steps.length}
+          </p>
           <button
             onClick={dismiss}
-            className="p-1 text-gray-500 hover:text-gray-300 transition-colors shrink-0"
+            className="w-11 h-11 -mr-2.5 -mt-1 flex items-center justify-center text-gray-500 dark:text-gray-400 rounded-xl"
             aria-label="Close tour"
-            title="Close tour"
           >
-            <X className="w-4 h-4" />
+            <X size={22} />
           </button>
         </div>
-        <p className="text-sm text-gray-400 leading-relaxed mb-5">{step.description}</p>
-        <div className="flex items-center justify-between">
-          <span className="text-xs text-gray-500 font-medium">
-            {currentStep + 1} of {steps.length}
-          </span>
-          <div className="flex items-center gap-2">
+        <h3 className="font-semibold text-xl">{step.title}</h3>
+        <p className="mt-1.5 text-base leading-relaxed text-gray-500 dark:text-gray-400 text-pretty">
+          {step.description}
+        </p>
+        <div className="mt-4 flex items-center gap-3">
+          <button
+            onClick={next}
+            className="flex-1 min-h-11 rounded-xl bg-blue-600 hover:bg-blue-500 text-white text-base font-semibold"
+          >
+            {isLast ? 'Done' : 'Next'}
+          </button>
+          {currentStep > 0 && (
             <button
-              onClick={dismiss}
-              className="px-3 py-1.5 text-xs text-gray-500 hover:text-gray-300 transition-colors rounded-lg"
-              title="Skip tour"
+              onClick={prev}
+              className="min-h-11 px-4 rounded-xl border border-gray-200 dark:border-gray-700/60 text-base font-medium"
             >
-              Skip
+              Back
             </button>
-            {currentStep > 0 && (
-              <button
-                onClick={prev}
-                className="p-2 rounded-lg text-gray-400 hover:text-white hover:bg-gray-700/60 transition-all"
-                aria-label="Previous step"
-                title="Previous step"
-              >
-                <ArrowLeft className="w-4 h-4" />
-              </button>
-            )}
-            <button
-              onClick={next}
-              className="flex items-center gap-1.5 px-4 py-2 text-sm font-semibold bg-blue-600 hover:bg-blue-500 text-white rounded-xl transition-colors shadow-lg shadow-blue-600/30"
-              title={isLast ? 'Finish tour' : 'Next step'}
-            >
-              {isLast ? 'Done' : 'Next'}
-              {!isLast && <ArrowRight className="w-3.5 h-3.5" />}
-            </button>
-          </div>
+          )}
         </div>
       </div>
     </>

@@ -94,7 +94,7 @@ describe('chat answers dated questions about those dates', () => {
   it('"How many hours do I need for Dec 21-23?" answers for those dates', () => {
     on('2026-12-09')
     const r = ask('How many hours do I need for Dec 21-23?')
-    expect(r.text).toMatch(/24 hrs/)
+    expect(r.text).toMatch(/24 hours/)
     expect(r.text).not.toMatch(/You currently have/)
   })
 
@@ -114,8 +114,8 @@ describe('chat answers dated questions about those dates', () => {
       { id: 'p', startDate: '2026-12-21', endDate: '2026-12-22', hourSource: 'any', locked: false },
     ]
     const r = ask('book dec 21 to 23', s)
-    expect(r.text).toMatch(/\*\*8 hrs\*\* needed/)
-    expect(r.text).toMatch(/already planned/)
+    expect(r.text).toMatch(/\*\*8 hours\*\* needed/)
+    expect(r.text).toMatch(/already have Dec 21 to 22 off/)
     expect(r.action).toMatchObject({ startDate: '2026-12-21', endDate: '2026-12-23' })
   })
 
@@ -151,8 +151,8 @@ describe('chat answers dated questions about those dates', () => {
     const s = makeState()
     s.profile.currentSickHours = 4
     const r = ask('do I have enough sick hours for 12/15?', s)
-    expect(r.text).toMatch(/only have \*\*4 hrs\*\*/)
-    expect(r.text).toMatch(/4 hrs short/)
+    expect(r.text).toMatch(/only have \*\*4 sick hours\*\*/)
+    expect(r.text).toMatch(/4 sick hours\*\* short|4 sick hours short/)
   })
 
   it('available, needed and remaining add up when the request merges', () => {
@@ -162,7 +162,7 @@ describe('chat answers dated questions about those dates', () => {
       { id: 'p', startDate: '2026-12-22', endDate: '2026-12-23', hourSource: 'any', locked: false },
     ]
     const text = ask('can I take dec 21-23 off?', s).text
-    const [, available, left] = text.match(/\*\*([\d.]+) hrs\*\* available, leaving \*\*([\d.]+) hrs\*\*/)!
+    const [, available, left] = text.match(/\*\*([\d.]+) hours\*\* available, leaving \*\*([\d.]+) hours\*\*/)!
     expect(Number(available) - 8).toBeCloseTo(Number(left), 2)
   })
 
@@ -170,7 +170,7 @@ describe('chat answers dated questions about those dates', () => {
     on('2026-12-09')
     const half = ask('plan 1/2 day dec 18')
     expect(half.action).toMatchObject({ startDate: '2026-12-18', endDate: '2026-12-18', hoursPerDay: 4 })
-    expect(half.text).toMatch(/\*\*4 hrs\*\* needed/)
+    expect(half.text).toMatch(/\*\*4 hours\*\* needed/)
     expect(ask('can I take 1/2 day friday?').action).toMatchObject({ startDate: '2026-12-11', hoursPerDay: 4 })
     expect(range('9-5 on 12/18')).toBe('2026-12-18..2026-12-18')
     expect(range('dec 21-23')).toBe('2026-12-21..2026-12-23')
@@ -184,3 +184,38 @@ describe('chat answers dated questions about those dates', () => {
   })
 })
 
+describe('chat says the right days, whatever words you use', () => {
+  const ask = (q: string) => {
+    on('2026-12-09')
+    return processChat(q, { ...makeState(), profile: { ...makeState().profile, currentSickHours: 24 } })
+  }
+  const says = (q: string) => ask(q).action
+  it('names the year when it is not this one', () => {
+    expect(ask('take off march 3 to 5').text).toContain('2027')
+    expect(ask('take off march 3 to 5').text).not.toContain('_')
+    expect(ask('take off december 28 to 30').text).not.toMatch(/202\d/)
+  })
+  it.each([
+    ['from january 4 till january 8', '2027-01-04', '2027-01-08'],
+    ['january 5 and 6 off', '2027-01-05', '2027-01-06'],
+    ['two weeks from march 1', '2027-03-01', '2027-03-12'],
+    ['march 1 for 3 days', '2027-03-01', '2027-03-03'],
+    ['3 days starting march 4', '2027-03-04', '2027-03-08'],
+    ['two weeks in may', '2027-05-03', '2027-05-14'],
+  ])('%s', (q, startDate, endDate) => {
+    expect(says(q)).toMatchObject({ startDate, endDate })
+  })
+  it('counts part of a day', () => {
+    expect(says('can i take off tomorrow afternoon')?.hoursPerDay).toBe(4)
+    expect(says('leave at 2 pm tomorrow')?.hoursPerDay).toBe(2)
+    expect(ask('half day tomorrow').text).toContain('(4 hours)')
+  })
+  it('logs a sick day from sick hours', () => {
+    for (const q of ["I'm sick today", 'call in sick today', 'I am sick']) expect(says(q)).toMatchObject({ hourSource: 'sick', startDate: says('take today off')!.startDate })
+    expect(says('how many sick days can I take')).toBeUndefined()
+  })
+  it('knows the next payday, and how many days are left', () => {
+    expect(ask('when is my next payday').text).toContain('Next payday')
+    expect(ask('how many days do i have left').text).toMatch(/hours\*\* now, or [\d.]+ days/)
+  })
+})

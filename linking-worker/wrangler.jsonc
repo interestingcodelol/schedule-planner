@@ -1,0 +1,26 @@
+// The linking server, apart from the planner itself: the planner keeps working
+// without it. It answers only /link/* on the planner's own address, so a
+// network that opens the planner can link too.
+//
+// Turn linking off: set LINKING to "off" (Variables) or remove the route.
+// Before the first deploy: the speed limit on /link/ in docs/linking.md. Calls
+// this Worker refuses still count toward the account; calls the speed limit
+// refuses don't.
+{
+  "name": "schedule-planner-linking",
+  "main": "worker.mjs",
+  "compatibility_date": "2026-12-01",
+  "workers_dev": false,
+  "preview_urls": false,
+  "routes": [{ "pattern": "planner.koenvandenbrand.com/link/*", "zone_name": "koenvandenbrand.com" }],
+  "vars": { "LINKING": "on" },
+  "observability": { "enabled": false },
+  "durable_objects": {
+    "bindings": [
+      { "name": "PLAN", "class_name": "Plan" },
+      { "name": "SLIP", "class_name": "Slip" },
+      { "name": "GATE", "class_name": "Gate" }
+    ]
+  },
+  "migrations": [{ "tag": "v1", "new_sqlite_classes": ["Plan", "Slip", "Gate"] }]
+}

@@ -15,13 +15,16 @@ import {
   setMonth,
   setYear,
 } from 'date-fns'
-import { ChevronLeft, ChevronRight, RotateCcw } from 'lucide-react'
+import { ChevronLeft, ChevronRight } from 'lucide-react'
 import { useAppState } from '../context'
 import { CalendarDay } from './CalendarDay'
 import type { PlannedVacation } from '../lib/types'
-import { isHoliday } from '../lib/holidays'
+import { getHolidayName, isHoliday, shortHoliday } from '../lib/holidays'
+import { isPayday } from '../lib/dayMoney'
 import { subscribeToCalendarNav } from '../lib/calendarNav'
 import { showToast } from '../lib/toastBus'
+import { useMonthSwipe } from '../lib/useMonthSwipe'
+import { usePhone } from '../lib/usePhone'
 import { whenIdle } from '../lib/whenIdle'
 import { LazyPanelBoundary } from './LazyPanelBoundary'
 
@@ -41,6 +44,8 @@ export function CalendarView() {
     removePastAbsence,
     adjustActualHours,
   } = useAppState()
+  const phone = usePhone()
+  const daysRef = useRef<HTMLDivElement>(null)
   const today = parseISO(getNowInZone(state.profile.timezone || 'America/New_York').isoDate)
   const [currentMonth, setCurrentMonth] = useState(() => startOfMonth(today))
 
@@ -68,6 +73,15 @@ export function CalendarView() {
     }
     return allDays
   }, [currentMonth])
+
+  const freeDays = days
+    .filter((d) => d.getMonth() === currentMonth.getMonth())
+    .flatMap((d) => {
+      const name = getHolidayName(state.policy, d)
+      return name
+        ? [`${format(d, 'MMM d')}: ${shortHoliday(name)}${isPayday(state, d) ? ', payday' : ''}`]
+        : []
+    })
 
   const monthStats = useMemo(() => {
     const monthStart = startOfMonth(currentMonth)
@@ -138,10 +152,15 @@ export function CalendarView() {
     hourSource: 'vacation' | 'sick' | 'bank' | 'any'
     note?: string
     asPastAbsence?: boolean
+    debitedFrom?: PlannedVacation['debitedFrom']
     adjustActualHoursTo?: number
   }) => {
     if (!popoverDate) return
     const dateStr = format(popoverDate, 'yyyy-MM-dd')
+    const id = crypto.randomUUID()
+    const day = format(popoverDate, 'EEE, MMM d')
+    const say = (message: string, undo: () => void) =>
+      showToast({ message, action: { label: 'Undo', onClick: undo }, duration: 6000 })
 
     if (config.adjustActualHoursTo !== undefined && popoverExisting) {
       adjustActualHours(popoverExisting.id, config.adjustActualHoursTo)
@@ -151,7 +170,7 @@ export function CalendarView() {
 
     if (config.asPastAbsence) {
       addPastAbsence({
-        id: crypto.randomUUID(),
+        id,
         startDate: dateStr,
         endDate: dateStr,
         hoursPerDay: config.hoursPerDay,
@@ -161,7 +180,9 @@ export function CalendarView() {
         note: config.note,
         locked: false,
         kind: 'logged_past',
+        debitedFrom: config.debitedFrom,
       })
+      say(`${day} logged`, () => removeVacation(id))
       setPopoverDate(null)
       return
     }
@@ -181,13 +202,25 @@ export function CalendarView() {
         hourSource: config.hourSource,
         note: config.note,
       })
+      const { hoursPerDay, actualHoursUsed, timeOffStart, timeOffEnd, hourSource, note } =
+        popoverExisting
+      say('Changed', () =>
+        updateVacation(popoverExisting.id, {
+          hoursPerDay,
+          actualHoursUsed,
+          timeOffStart,
+          timeOffEnd,
+          hourSource,
+          note,
+        }),
+      )
       setPopoverDate(null)
       return
     }
 
     // New entries start with no recorded deductions.
     addVacation({
-      id: crypto.randomUUID(),
+      id,
       startDate: dateStr,
       endDate: dateStr,
       hoursPerDay: config.hoursPerDay,
@@ -197,7 +230,7 @@ export function CalendarView() {
       note: config.note,
       locked: false,
     })
-
+    say(`${day} is off`, () => removeVacation(id))
     setPopoverDate(null)
   }
 
@@ -242,6 +275,8 @@ export function CalendarView() {
     return () => document.removeEventListener('mousedown', handleClick)
   }, [showMonthPicker])
 
+  useMonthSwipe(daysRef, phone, (by) => setCurrentMonth((m) => addMonths(m, by)))
+
   const handleKeyDown = (e: React.KeyboardEvent) => {
     if (e.key === 'ArrowLeft') {
       e.preventDefault()
@@ -269,21 +304,23 @@ export function CalendarView() {
           </button>
 
           {showMonthPicker && (
-            <div className="absolute top-full left-0 mt-2 z-30 glass-card rounded-xl shadow-xl p-3 w-64 max-w-[calc(100vw-1.5rem)] animate-slide-up">
+            <div className="absolute top-full left-0 mt-2 z-30 bg-white dark:bg-gray-900 border border-gray-200 dark:border-gray-700 rounded-xl shadow-xl p-3 w-72 sm:w-64 max-w-[calc(100vw-1.5rem)] animate-slide-up">
               {/* Year selector */}
               <div className="flex items-center justify-between mb-2">
                 <button
                   onClick={() => setCurrentMonth((m) => setYear(m, m.getFullYear() - 1))}
-                  className="p-1 rounded-lg text-gray-400 hover:text-gray-200 hover:bg-gray-700/60 transition-all"
+                  aria-label="Previous year"
+                  className="w-11 h-11 sm:w-9 sm:h-9 inline-flex items-center justify-center rounded-lg text-gray-500 dark:text-gray-400 hover:text-gray-900 dark:hover:text-white hover:bg-gray-100 dark:hover:bg-gray-800 transition-colors"
                 >
-                  <ChevronLeft className="w-4 h-4" />
+                  <ChevronLeft className="w-5 h-5" />
                 </button>
-                <span className="text-sm font-bold">{currentMonth.getFullYear()}</span>
+                <span className="text-base font-semibold">{currentMonth.getFullYear()}</span>
                 <button
                   onClick={() => setCurrentMonth((m) => setYear(m, m.getFullYear() + 1))}
-                  className="p-1 rounded-lg text-gray-400 hover:text-gray-200 hover:bg-gray-700/60 transition-all"
+                  aria-label="Next year"
+                  className="w-11 h-11 sm:w-9 sm:h-9 inline-flex items-center justify-center rounded-lg text-gray-500 dark:text-gray-400 hover:text-gray-900 dark:hover:text-white hover:bg-gray-100 dark:hover:bg-gray-800 transition-colors"
                 >
-                  <ChevronRight className="w-4 h-4" />
+                  <ChevronRight className="w-5 h-5" />
                 </button>
               </div>
               {/* Month grid */}
@@ -299,12 +336,12 @@ export function CalendarView() {
                         setCurrentMonth(startOfMonth(setMonth(currentMonth, i)))
                         setShowMonthPicker(false)
                       }}
-                      className={`py-1.5 text-xs font-medium rounded-lg transition-all ${
+                      className={`h-11 sm:h-9 text-sm font-medium rounded-lg transition-colors ${
                         isActive
                           ? 'bg-blue-600 text-white'
                           : isCurrent
-                            ? 'bg-blue-500/10 text-blue-400 border border-blue-500/30'
-                            : 'text-gray-400 hover:text-gray-200 hover:bg-gray-700/40'
+                            ? 'text-blue-600 dark:text-blue-400 hover:bg-gray-100 dark:hover:bg-gray-800'
+                            : 'text-gray-700 dark:text-gray-300 hover:bg-gray-100 dark:hover:bg-gray-800'
                       }`}
                     >
                       {format(new Date(2024, i, 1), 'MMM')}
@@ -315,36 +352,37 @@ export function CalendarView() {
             </div>
           )}
         </div>
-        <div className="flex items-center gap-1.5">
+        <div className="flex items-center -mr-2">
           <button
             onClick={() => setCurrentMonth((m) => subMonths(m, 1))}
-            className="p-2.5 rounded-lg text-gray-500 hover:text-gray-700 dark:text-gray-400 dark:hover:text-gray-200 hover:bg-gray-100 dark:hover:bg-gray-800/60 transition-all duration-150"
+            className="w-11 h-11 sm:w-9 sm:h-9 inline-flex items-center justify-center rounded-lg text-gray-500 hover:text-gray-700 dark:text-gray-400 dark:hover:text-gray-200 hover:bg-gray-100 dark:hover:bg-gray-800/60 transition-all duration-150"
             aria-label="Previous month"
             title="Previous month"
           >
-            <ChevronLeft className="w-4 h-4" />
+            <ChevronLeft className="w-5 h-5" />
           </button>
           <button
             onClick={() => setCurrentMonth(startOfMonth(today))}
-            className="p-2.5 rounded-lg text-gray-500 hover:text-gray-700 dark:text-gray-400 dark:hover:text-gray-200 hover:bg-gray-100 dark:hover:bg-gray-800/60 transition-all duration-150"
+            className="h-11 sm:h-9 px-2 text-sm font-medium inline-flex items-center justify-center rounded-lg text-gray-500 hover:text-gray-700 dark:text-gray-400 dark:hover:text-gray-200 hover:bg-gray-100 dark:hover:bg-gray-800/60 transition-all duration-150"
             aria-label="Go to current month"
             title="Go to current month"
           >
-            <RotateCcw className="w-3.5 h-3.5" />
+            Today
           </button>
           <button
             onClick={() => setCurrentMonth((m) => addMonths(m, 1))}
-            className="p-2.5 rounded-lg text-gray-500 hover:text-gray-700 dark:text-gray-400 dark:hover:text-gray-200 hover:bg-gray-100 dark:hover:bg-gray-800/60 transition-all duration-150"
+            className="w-11 h-11 sm:w-9 sm:h-9 inline-flex items-center justify-center rounded-lg text-gray-500 hover:text-gray-700 dark:text-gray-400 dark:hover:text-gray-200 hover:bg-gray-100 dark:hover:bg-gray-800/60 transition-all duration-150"
             aria-label="Next month"
             title="Next month"
           >
-            <ChevronRight className="w-4 h-4" />
+            <ChevronRight className="w-5 h-5" />
           </button>
         </div>
       </div>
 
       <div
-        className="grid grid-cols-7 flex-1 min-h-0 border-l border-t border-gray-300/60 dark:border-gray-600/40"
+        ref={daysRef}
+        className="month-days grid grid-cols-7 flex-1 min-h-0 border-l border-t border-gray-300/60 dark:border-gray-600/40"
         style={{ gridTemplateRows: `auto repeat(6, minmax(var(--calendar-row-min, 5rem), 1fr))` }}
       >
         {['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'].map((day, i) => (
@@ -402,6 +440,8 @@ export function CalendarView() {
           <span className="w-2 h-2 rounded-full bg-red-500" />
           Can't afford
         </span>
+        {/* A phone's day has no room for a holiday's name. */}
+        {freeDays.length > 0 && <p className="sm:hidden basis-full">{freeDays.join(', ')}</p>}
       </div>
     </div>
   )

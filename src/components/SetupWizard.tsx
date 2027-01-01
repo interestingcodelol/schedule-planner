@@ -1,10 +1,11 @@
 import { useRef, useState } from 'react'
 import { addDays, format, isBefore, differenceInDays, parseISO, startOfDay } from 'date-fns'
-import { Calendar, Sparkles, ArrowRight, ArrowLeft, Upload, ClipboardPaste, FileJson } from 'lucide-react'
+import { ArrowRight, ArrowLeft, Upload, ClipboardPaste } from 'lucide-react'
 import type { AppState } from '../lib/types'
 import { defaultPolicy } from '../lib/defaultPolicy'
 import { generateDemoState } from '../lib/demoData'
 import { parseImportedBackup, CURRENT_VERSION } from '../lib/storage'
+import { useLink } from '../linking/useLinking'
 
 type Props = {
   onComplete: (state: AppState, isDemo: boolean) => void
@@ -18,6 +19,7 @@ type Props = {
 const RESTORE_STEP = 3
 
 export function SetupWizard({ onComplete, onRestore }: Props) {
+  const link = useLink()
   const [step, setStep] = useState(0)
   const [restoreError, setRestoreError] = useState('')
   const [pasteText, setPasteText] = useState('')
@@ -62,38 +64,38 @@ export function SetupWizard({ onComplete, onRestore }: Props) {
     const today = startOfDay(new Date())
 
     if (!hireDate) {
-      newErrors.hireDate = 'Hire date is required'
+      newErrors.hireDate = 'Fill in the day you started'
     } else {
       const parsed = parseISO(hireDate)
       if (!isBefore(parsed, today)) {
-        newErrors.hireDate = 'Hire date must be in the past'
+        newErrors.hireDate = 'This day is still to come'
       }
     }
 
     if (!vacationHours && vacationHours !== '0') {
-      newErrors.vacationHours = 'Current vacation balance is required'
+      newErrors.vacationHours = 'Fill in your vacation hours'
     } else if (isNaN(Number(vacationHours)) || Number(vacationHours) < 0) {
-      newErrors.vacationHours = 'Must be a non-negative number'
+      newErrors.vacationHours = 'Fill in a number, 0 or more'
     }
 
     if (sickHours && (isNaN(Number(sickHours)) || Number(sickHours) < 0)) {
-      newErrors.sickHours = 'Must be a non-negative number'
+      newErrors.sickHours = 'Fill in a number, 0 or more'
     }
 
     if (bankHours && (isNaN(Number(bankHours)) || Number(bankHours) < 0)) {
-      newErrors.bankHours = 'Must be a non-negative number'
+      newErrors.bankHours = 'Fill in a number, 0 or more'
     }
 
     if (!lastPayday) {
-      newErrors.lastPayday = 'Last payday date is required'
+      newErrors.lastPayday = 'Fill in your last payday'
     } else {
       const parsed = parseISO(lastPayday)
       const daysDiff = differenceInDays(today, parsed)
       if (daysDiff > 21) {
-        newErrors.lastPayday = 'Last payday is more than 21 days ago — please update'
+        newErrors.lastPayday = 'That’s more than 21 days ago. Fill in the newest one'
       }
       if (daysDiff < 0) {
-        newErrors.lastPayday = 'Last payday cannot be in the future'
+        newErrors.lastPayday = 'This day is still to come'
       }
     }
 
@@ -138,49 +140,34 @@ export function SetupWizard({ onComplete, onRestore }: Props) {
   }
 
   return (
-    <div className="min-h-screen bg-gray-950 text-gray-100 flex items-start sm:items-center justify-center overflow-y-auto py-8 p-4 relative">
-      {/* GIS-themed background */}
-      <div className="absolute inset-0 opacity-[0.07]" style={{
-        backgroundImage: `
-          linear-gradient(rgba(59,130,246,0.3) 1px, transparent 1px),
-          linear-gradient(90deg, rgba(59,130,246,0.3) 1px, transparent 1px),
-          linear-gradient(rgba(59,130,246,0.15) 1px, transparent 1px),
-          linear-gradient(90deg, rgba(59,130,246,0.15) 1px, transparent 1px)
-        `,
-        backgroundSize: '100px 100px, 100px 100px, 20px 20px, 20px 20px',
-      }} />
-      {/* Radial glow */}
-      <div className="absolute top-1/3 left-1/2 -translate-x-1/2 -translate-y-1/2 w-[600px] h-[600px] rounded-full bg-blue-500/[0.04] blur-3xl" />
-      <div className="absolute bottom-0 left-0 right-0 h-32 bg-gradient-to-t from-gray-950 to-transparent" />
-
-      <div className="w-full max-w-lg relative z-10">
+    <div
+      className={`min-h-dvh flex ${step === 0 ? 'items-center' : 'items-start sm:items-center'} justify-center px-5 py-10`}
+    >
+      <div className="w-full max-w-md">
         {step === 0 && (
           <div className="text-center space-y-8">
             <div className="space-y-3">
-              <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-blue-500/10 border border-blue-500/20 text-blue-400 text-xs font-medium mb-2">
-                Browser-based PTO Planner
-              </div>
-              <h1 className="text-4xl font-bold tracking-tight gradient-text">Schedule Planner</h1>
-              <p className="text-gray-400 text-lg leading-relaxed max-w-md mx-auto text-balance">
-                Project your vacation accrual forward in time and plan time off against
-                that projection. All data stays in your browser.
+              <h1 className="font-semibold text-[2rem] leading-tight tracking-tight">
+                Schedule Planner
+              </h1>
+              <p className="text-gray-500 dark:text-gray-400 text-base leading-relaxed text-balance">
+                <span className="block">Can I take Friday off, and still go on my trip?</span>
+                <span className="block">Yes or no, from your own hours.</span>
               </p>
             </div>
 
             <div className="space-y-3">
               <button
                 onClick={() => setStep(1)}
-                className="w-full flex items-center justify-center gap-2 px-6 py-3 bg-blue-600 hover:bg-blue-500 text-white rounded-lg font-medium transition-colors duration-150"
+                className="w-full flex items-center justify-center gap-2 px-6 py-3 bg-blue-600 hover:bg-blue-500 text-white rounded-xl min-h-13 text-base font-semibold transition-colors duration-150"
               >
-                <Calendar className="w-4 h-4" />
-                Set up with my info
+                Use my own numbers
               </button>
               <button
                 onClick={handleDemo}
-                className="w-full flex items-center justify-center gap-2 px-6 py-3 bg-gray-800 hover:bg-gray-700 text-gray-300 rounded-lg font-medium border border-gray-700 transition-colors duration-150"
+                className="w-full flex items-center justify-center gap-2 px-6 py-3 text-gray-300 hover:text-white hover:bg-gray-800/60 rounded-xl min-h-13 text-base font-semibold border border-gray-700 transition-colors duration-150"
               >
-                <Sparkles className="w-4 h-4" />
-                Try with demo data
+                Look around with a demo
               </button>
               {onRestore && (
                 <button
@@ -188,16 +175,25 @@ export function SetupWizard({ onComplete, onRestore }: Props) {
                     setRestoreError('')
                     setStep(RESTORE_STEP)
                   }}
-                  className="w-full flex items-center justify-center gap-2 px-6 py-3 text-gray-300 hover:text-white hover:bg-gray-800/60 rounded-lg font-medium border border-dashed border-gray-700 transition-colors duration-150"
+                  className="w-full flex items-center justify-center gap-2 px-6 py-3 text-gray-400 hover:text-white rounded-xl min-h-11 text-base font-medium transition-colors duration-150"
                 >
-                  <Upload className="w-4 h-4" />
                   Restore from a backup
+                </button>
+              )}
+              {link?.able && (
+                <button
+                  onClick={() => link.setJoining('ask')}
+                  className="w-full px-2 py-3 text-gray-400 hover:text-white rounded-xl min-h-11 text-base font-medium transition-colors duration-150"
+                >
+                  I have a code from another device
                 </button>
               )}
             </div>
 
-            <p className="text-xs text-gray-500">
-              No account needed. No data leaves your browser.
+            <p className="text-[13px] text-gray-500 text-balance">
+              {link
+                ? 'No account. Your plan stays in this browser unless you link a device.'
+                : 'No account. Everything stays in this browser.'}
             </p>
           </div>
         )}
@@ -205,16 +201,17 @@ export function SetupWizard({ onComplete, onRestore }: Props) {
         {step === 1 && (
           <div className="space-y-6">
             <div>
-              <h2 className="text-xl font-semibold">Your info</h2>
-              <p className="text-sm text-gray-400 mt-1">
-                We need a few details to project your accruals.
-              </p>
+              <h2 className="font-semibold text-2xl">Your info</h2>
+              <p className="text-sm text-gray-400 mt-1">Your last pay slip has most of this.</p>
             </div>
 
             <div className="space-y-4">
               <div>
-                <label htmlFor="setup-name" className="block text-sm font-medium text-gray-300 mb-1">
-                  Display name <span className="text-gray-500">(optional)</span>
+                <label
+                  htmlFor="setup-name"
+                  className="block text-sm font-medium text-gray-300 mb-1"
+                >
+                  Name <span className="text-gray-500">(optional)</span>
                 </label>
                 <input
                   type="text"
@@ -222,13 +219,16 @@ export function SetupWizard({ onComplete, onRestore }: Props) {
                   value={displayName}
                   onChange={(e) => setDisplayName(e.target.value)}
                   placeholder="Your name"
-                  className="w-full px-3 py-2 bg-gray-900 border border-gray-700 rounded-lg text-gray-100 placeholder-gray-500 focus:outline-none focus:ring-2 focus:ring-blue-500 focus:border-transparent"
+                  className="w-full px-3 py-2 min-h-12 bg-gray-50 dark:bg-gray-800/60 border border-gray-200 dark:border-gray-700/60 rounded-xl text-gray-900 dark:text-gray-100 text-base placeholder-gray-500 focus:outline-none focus:ring-2 focus:ring-blue-500 focus:border-transparent"
                 />
               </div>
 
               <div>
-                <label htmlFor="setup-hire" className="block text-sm font-medium text-gray-300 mb-1">
-                  Hire date <span className="text-red-400">*</span>
+                <label
+                  htmlFor="setup-hire"
+                  className="block text-sm font-medium text-gray-300 mb-1"
+                >
+                  First work day <span className="text-red-400">*</span>
                 </label>
                 <input
                   type="date"
@@ -236,17 +236,18 @@ export function SetupWizard({ onComplete, onRestore }: Props) {
                   value={hireDate}
                   onChange={(e) => setHireDate(e.target.value)}
                   max={format(new Date(), 'yyyy-MM-dd')}
-                  className="w-full px-3 py-2 bg-gray-900 border border-gray-700 rounded-lg text-gray-100 focus:outline-none focus:ring-2 focus:ring-blue-500 focus:border-transparent"
+                  className="w-full px-3 py-2 min-h-12 bg-gray-50 dark:bg-gray-800/60 border border-gray-200 dark:border-gray-700/60 rounded-xl text-gray-900 dark:text-gray-100 text-base focus:outline-none focus:ring-2 focus:ring-blue-500 focus:border-transparent"
                 />
-                {errors.hireDate && (
-                  <p className="text-red-400 text-sm mt-1">{errors.hireDate}</p>
-                )}
+                {errors.hireDate && <p className="text-red-400 text-sm mt-1">{errors.hireDate}</p>}
               </div>
 
               <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
                 <div>
-                  <label htmlFor="setup-vacation" className="block text-sm font-medium text-gray-300 mb-1">
-                    Vacation <span className="text-red-400">*</span>
+                  <label
+                    htmlFor="setup-vacation"
+                    className="block text-sm font-medium text-gray-300 mb-1"
+                  >
+                    Vacation hours <span className="text-red-400">*</span>
                   </label>
                   <input
                     type="number"
@@ -257,15 +258,18 @@ export function SetupWizard({ onComplete, onRestore }: Props) {
                     onChange={(e) => setVacationHours(e.target.value)}
                     placeholder="47.30"
                     title="Your current vacation hour balance"
-                    className="w-full px-3 py-2 bg-gray-900 border border-gray-700 rounded-lg text-gray-100 placeholder-gray-500 focus:outline-none focus:ring-2 focus:ring-blue-500 focus:border-transparent"
+                    className="w-full px-3 py-2 min-h-12 bg-gray-50 dark:bg-gray-800/60 border border-gray-200 dark:border-gray-700/60 rounded-xl text-gray-900 dark:text-gray-100 text-base placeholder-gray-500 focus:outline-none focus:ring-2 focus:ring-blue-500 focus:border-transparent"
                   />
                   {errors.vacationHours && (
                     <p className="text-red-400 text-sm mt-1">{errors.vacationHours}</p>
                   )}
                 </div>
                 <div>
-                  <label htmlFor="setup-sick" className="block text-sm font-medium text-gray-300 mb-1">
-                    Sick
+                  <label
+                    htmlFor="setup-sick"
+                    className="block text-sm font-medium text-gray-300 mb-1"
+                  >
+                    Sick hours
                   </label>
                   <input
                     type="number"
@@ -276,20 +280,24 @@ export function SetupWizard({ onComplete, onRestore }: Props) {
                     onChange={(e) => setSickHours(e.target.value)}
                     placeholder="40"
                     title="Your current sick hour balance"
-                    className="w-full px-3 py-2 bg-gray-900 border border-gray-700 rounded-lg text-gray-100 placeholder-gray-500 focus:outline-none focus:ring-2 focus:ring-blue-500 focus:border-transparent"
+                    className="w-full px-3 py-2 min-h-12 bg-gray-50 dark:bg-gray-800/60 border border-gray-200 dark:border-gray-700/60 rounded-xl text-gray-900 dark:text-gray-100 text-base placeholder-gray-500 focus:outline-none focus:ring-2 focus:ring-blue-500 focus:border-transparent"
                   />
                   {errors.sickHours && (
                     <p className="text-red-400 text-sm mt-1">{errors.sickHours}</p>
                   )}
                   {!errors.sickHours && Number(sickHours) > defaultPolicy.sickLeaveMaxBalance && (
-                    <p className="text-amber-400 text-xs mt-1">
-                      Above the default {defaultPolicy.sickLeaveMaxBalance}-hr cap. Your balance is kept; set your real cap in Settings → Policy.
+                    <p className="text-amber-400 text-[13px] mt-1">
+                      Above the default {defaultPolicy.sickLeaveMaxBalance}-hr cap. Your balance is
+                      kept; set your real cap in Settings → Policy.
                     </p>
                   )}
                 </div>
                 <div>
-                  <label htmlFor="setup-bank" className="block text-sm font-medium text-gray-300 mb-1">
-                    Bank
+                  <label
+                    htmlFor="setup-bank"
+                    className="block text-sm font-medium text-gray-300 mb-1"
+                  >
+                    Bank hours
                   </label>
                   <input
                     type="number"
@@ -299,20 +307,23 @@ export function SetupWizard({ onComplete, onRestore }: Props) {
                     value={bankHours}
                     onChange={(e) => setBankHours(e.target.value)}
                     placeholder="0"
-                    title="Extra hours worked that can be used as PTO — leave blank if none"
-                    className="w-full px-3 py-2 bg-gray-900 border border-gray-700 rounded-lg text-gray-100 placeholder-gray-500 focus:outline-none focus:ring-2 focus:ring-blue-500 focus:border-transparent"
+                    title="Extra hours worked that can be used as time off. Leave it blank if you have none"
+                    className="w-full px-3 py-2 min-h-12 bg-gray-50 dark:bg-gray-800/60 border border-gray-200 dark:border-gray-700/60 rounded-xl text-gray-900 dark:text-gray-100 text-base placeholder-gray-500 focus:outline-none focus:ring-2 focus:ring-blue-500 focus:border-transparent"
                   />
                   {errors.bankHours && (
                     <p className="text-red-400 text-sm mt-1">{errors.bankHours}</p>
                   )}
                 </div>
               </div>
-              <p className="text-xs text-gray-500 -mt-2">
-                Sick and bank hours are optional — enter 0 or leave blank if you don't have any.
+              <p className="text-[13px] text-gray-500 -mt-2">
+                Leave sick and bank empty if you don’t have them.
               </p>
 
               <div>
-                <label htmlFor="setup-payday" className="block text-sm font-medium text-gray-300 mb-1">
+                <label
+                  htmlFor="setup-payday"
+                  className="block text-sm font-medium text-gray-300 mb-1"
+                >
                   Last payday <span className="text-red-400">*</span>
                 </label>
                 <input
@@ -321,7 +332,7 @@ export function SetupWizard({ onComplete, onRestore }: Props) {
                   value={lastPayday}
                   onChange={(e) => setLastPayday(e.target.value)}
                   max={format(new Date(), 'yyyy-MM-dd')}
-                  className="w-full px-3 py-2 bg-gray-900 border border-gray-700 rounded-lg text-gray-100 focus:outline-none focus:ring-2 focus:ring-blue-500 focus:border-transparent"
+                  className="w-full px-3 py-2 min-h-12 bg-gray-50 dark:bg-gray-800/60 border border-gray-200 dark:border-gray-700/60 rounded-xl text-gray-900 dark:text-gray-100 text-base focus:outline-none focus:ring-2 focus:ring-blue-500 focus:border-transparent"
                 />
                 {errors.lastPayday && (
                   <p className="text-red-400 text-sm mt-1">{errors.lastPayday}</p>
@@ -341,7 +352,7 @@ export function SetupWizard({ onComplete, onRestore }: Props) {
                 onClick={() => {
                   if (validateStep2()) setStep(2)
                 }}
-                className="flex-1 flex items-center justify-center gap-2 px-6 py-2.5 bg-blue-600 hover:bg-blue-500 text-white rounded-lg font-medium transition-colors duration-150"
+                className="flex-1 flex items-center justify-center gap-2 px-6 py-2.5 bg-blue-600 hover:bg-blue-500 text-white rounded-xl min-h-13 text-base font-semibold transition-colors duration-150"
               >
                 Continue
                 <ArrowRight className="w-4 h-4" />
@@ -353,16 +364,16 @@ export function SetupWizard({ onComplete, onRestore }: Props) {
         {step === 2 && (
           <div className="space-y-6 text-center">
             <div className="space-y-3">
-              <h2 className="text-xl font-semibold">You're all set</h2>
+              <h2 className="font-semibold text-2xl">You’re all set</h2>
               <p className="text-gray-400 leading-relaxed">
-                You can customize accrual rates, tiers, holidays, and all other
-                policy details anytime in Settings.
+                How fast you earn hours, your holidays and your limits are in Settings, whenever you
+                want to check them.
               </p>
             </div>
 
             <button
               onClick={handleFinish}
-              className="w-full flex items-center justify-center gap-2 px-6 py-3 bg-blue-600 hover:bg-blue-500 text-white rounded-lg font-medium transition-colors duration-150"
+              className="w-full flex items-center justify-center gap-2 px-6 py-3 bg-blue-600 hover:bg-blue-500 text-white rounded-xl min-h-13 text-base font-semibold transition-colors duration-150"
             >
               Open Schedule Planner
               <ArrowRight className="w-4 h-4" />
@@ -372,7 +383,7 @@ export function SetupWizard({ onComplete, onRestore }: Props) {
               onClick={() => setStep(1)}
               className="text-sm text-gray-500 hover:text-gray-300 transition-colors duration-150"
             >
-              Go back and edit
+              Go back
             </button>
           </div>
         )}
@@ -380,12 +391,10 @@ export function SetupWizard({ onComplete, onRestore }: Props) {
         {step === RESTORE_STEP && (
           <div className="space-y-6">
             <div>
-              <h2 className="text-xl font-semibold">Restore from a backup</h2>
+              <h2 className="font-semibold text-2xl">Restore from a backup</h2>
               <p className="text-sm text-gray-400 mt-1">
-                Choose the <span className="font-mono text-gray-300">schedule-planner-backup-….json</span>{' '}
-                file you exported earlier (Settings → Data). Your balances, plans and
-                settings come back exactly as saved, and any paydays since then are
-                applied automatically.
+                Choose the file you downloaded in Settings, or that you mailed to yourself.
+                Everything comes back as you left it, and paydays since then are added.
               </p>
             </div>
 
@@ -400,19 +409,18 @@ export function SetupWizard({ onComplete, onRestore }: Props) {
                 setDragging(false)
                 restoreFromFile(e.dataTransfer.files?.[0])
               }}
-              className={`rounded-xl border-2 border-dashed p-6 text-center space-y-3 transition-colors duration-150 ${
+              className={`rounded-xl sm:border-2 border-dashed sm:p-6 text-center space-y-3 transition-colors duration-150 ${
                 dragging ? 'border-blue-500 bg-blue-500/10' : 'border-gray-700 bg-gray-900/60'
               }`}
             >
-              <FileJson className="w-8 h-8 mx-auto text-blue-400" aria-hidden />
               <button
                 onClick={() => fileInputRef.current?.click()}
-                className="w-full flex items-center justify-center gap-2 px-6 py-3 bg-blue-600 hover:bg-blue-500 text-white rounded-lg font-medium transition-colors duration-150"
+                className="w-full flex items-center justify-center gap-2 px-6 py-3 bg-blue-600 hover:bg-blue-500 text-white rounded-xl min-h-13 text-base font-semibold transition-colors duration-150"
               >
                 <Upload className="w-4 h-4" />
                 Choose backup file
               </button>
-              <p className="text-xs text-gray-500">or drag and drop it here</p>
+              <p className="max-sm:hidden text-[13px] text-gray-500">or drag and drop it here</p>
               <input
                 ref={fileInputRef}
                 type="file"
@@ -432,7 +440,7 @@ export function SetupWizard({ onComplete, onRestore }: Props) {
                 Paste backup text instead
               </summary>
               <div className="mt-3 space-y-2.5">
-                <p className="text-xs text-gray-500">
+                <p className="text-[13px] text-gray-500">
                   Emailed yourself the backup? Open it, copy everything, and paste it below.
                 </p>
                 <textarea
@@ -440,9 +448,9 @@ export function SetupWizard({ onComplete, onRestore }: Props) {
                   onChange={(e) => setPasteText(e.target.value)}
                   rows={5}
                   aria-label="Backup text"
-                  placeholder="Paste your backup JSON here (starts with { … )"
+                  placeholder="Paste your backup here"
                   spellCheck={false}
-                  className="w-full px-3 py-2 text-xs font-mono bg-gray-950 border border-gray-700 rounded-lg text-gray-100 placeholder-gray-500 focus:outline-none focus:ring-2 focus:ring-blue-500 focus:border-transparent resize-y"
+                  className="w-full px-3 py-2 text-[13px] font-mono bg-gray-950 border border-gray-700 rounded-lg text-gray-100 placeholder-gray-500 focus:outline-none focus:ring-2 focus:ring-blue-500 focus:border-transparent resize-y"
                 />
                 <button
                   onClick={() => restoreFromText(pasteText)}
