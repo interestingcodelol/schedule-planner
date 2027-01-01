@@ -349,7 +349,7 @@ export function ChatAssistant({ onClose }: { onClose: () => void }) {
                 disabled={isTyping}
                 className="whitespace-nowrap min-h-9 px-3 text-sm rounded-xl border border-gray-200 dark:border-gray-700/60 text-blue-600 dark:text-blue-400 hover:border-gray-400 dark:hover:border-gray-500 transition-colors disabled:opacity-50"
               >
-                {c.replace("'", '’')}
+                {c.replaceAll("'", '’')}
               </button>
             ))}
           </div>

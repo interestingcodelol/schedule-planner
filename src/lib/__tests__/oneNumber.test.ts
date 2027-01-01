@@ -44,6 +44,9 @@ function random(seed: number) {
 
 const after = (lines: string[]) => lines.find((l) => / left(?: after it)?:/.test(l))
 
+/** Text that stands for itself inside a pattern. */
+const literal = (text: string) => text.replace(/[\\^$.*+?()[\]{}|-]/g, '\\$&')
+
 describe('one number for one moment', () => {
   const states = Array.from({ length: 60 }, (_, i) => [i, random(i + 1)] as const)
 
@@ -59,10 +62,10 @@ describe('one number for one moment', () => {
         // Every day of the trip tells the same end.
         for (let d = v.startDate; d <= v.endDate; d = format(addDays(parseISO(d), 1), 'yyyy-MM-dd')) {
           const info = dayInfo(state, d, TODAY), lines = dayLines(state, info, v)
-          expect(after(lines), `${at} on ${d}`).toMatch(new RegExp(`^${want.replace(/[.-]/g, '\\$&')}s? left(?: after it)?: ${hrs(calendar.vacation).replace(/[.-]/g, '\\$&')} vacation, ${hrs(calendar.sick).replace(/[.-]/g, '\\$&')} sick`))
+          expect(after(lines), `${at} on ${d}`).toMatch(new RegExp(`^${literal(want)}s? left(?: after it)?: ${literal(hrs(calendar.vacation))} vacation, ${literal(hrs(calendar.sick))} sick`))
           if (d < v.endDate) expect(lines.at(-1), at).toBe(`${hrs(info.left!.total)} hour${hrs(info.left!.total) === '1' ? '' : 's'} left on ${format(parseISO(d), 'MMM d')}.`)
         }
-        expect(tripFigures(state, v, TODAY).text, at).toMatch(new RegExp(`(and|, and) ${hrs(calendar.total).replace(/[.-]/g, '\\$&')} after`))
+        expect(tripFigures(state, v, TODAY).text, at).toMatch(new RegExp(`(and|, and) ${literal(hrs(calendar.total))} after`))
         for (const mode of ['vacation', 'sick'] as const) {
           expect(hrs(forecastValueAt(state, mode, parseISO(v.endDate))), at).toBe(hrs(calendar[mode]))
           const drawn = line[mode].filter((s) => format(s.date, 'yyyy-MM-dd') <= v.endDate).at(-1)!
