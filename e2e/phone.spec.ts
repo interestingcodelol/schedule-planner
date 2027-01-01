@@ -56,8 +56,13 @@ const fits = async (page: Page, what: string) => {
 test('the calendar turns with a swipe and leaves the page alone otherwise', async ({ page }) => {
   const days = page.locator('.month-days')
   await days.scrollIntoViewIfNeeded()
+  // Days of another month and days gone by stay faint, before and after.
+  await expect(days.getByLabel(/^January 4, 2027/)).toHaveCSS('opacity', '0.5')
+  await expect(days.getByLabel(/^February 1, 2027/)).toHaveCSS('opacity', '0.08')
   await drag(days, { x: -180 })
   await expect(page.getByRole('heading', { name: 'February 2027' })).toBeVisible()
+  await expect(days.getByLabel(/^January 31, 2027/)).toHaveCSS('opacity', '0.08')
+  await expect(days.getByLabel(/^February 1, 2027/)).toHaveCSS('opacity', '1')
   await drag(days, { x: 180 })
   await expect(page.getByRole('heading', { name: 'January 2027' })).toBeVisible()
   await drag(days, { y: -160 })

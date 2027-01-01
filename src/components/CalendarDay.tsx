@@ -380,8 +380,8 @@ export function CalendarDay({ date, currentMonth, onDayClick }: Props) {
         calendar-day group relative p-1.5 min-h-[64px] lg:min-h-[5rem] border-r border-b
         ${borderClass}
         ${bgClass}
-        ${!isCurrentMonth ? 'opacity-[0.08]' : ''}
-        ${isPast && isCurrentMonth ? 'opacity-50' : ''}
+        ${!isCurrentMonth ? 'opacity-[0.08] [--own:0.08]' : ''}
+        ${isPast && isCurrentMonth ? 'opacity-50 [--own:0.5]' : ''}
         ${canClick ? 'cursor-pointer hover:bg-blue-50/60 dark:hover:bg-blue-900/15' : 'cursor-default'}
         transition-colors duration-75
       `}

@@ -314,7 +314,8 @@ input[type='date'] {
   }
   .month-days > :nth-child(n + 8) {
     transform: translateX(var(--days-x, 0));
-    opacity: var(--days-seen, 1);
+    /* Faint days stay faint while the month moves. */
+    opacity: calc(var(--own, 1) * var(--days-seen, 1));
     transition:
       transform var(--days-ms, 0ms) ease-out,
       opacity var(--days-ms, 0ms) ease-out;

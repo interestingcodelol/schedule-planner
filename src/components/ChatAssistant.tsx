@@ -192,7 +192,7 @@ export function ChatAssistant({ onClose }: { onClose: () => void }) {
   }
 
   const renderText = (text: string) => {
-    const parts = text.split(/(\*\*[^*]+\*\*)/g)
+    const parts = text.replace(/(\w)'(?=\w)/g, '$1’').split(/(\*\*[^*]+\*\*)/g)
     return parts.map((part, i) => {
       if (part.startsWith('**') && part.endsWith('**')) {
         return (
