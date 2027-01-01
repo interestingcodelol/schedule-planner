@@ -23,7 +23,7 @@ export const changelog: ChangelogEntry[] = [
       ]),
       ['A plain yes or not quite', 'Pick a day and see if you can take it, what it costs, and what would work instead.'],
       ['At home on your phone', 'Swipe to another month, swipe a panel away, and get everywhere from the bar at the bottom.'],
-      ['Harder to lose', 'One tap undoes a mistake, and the planner opens without a signal.'],
+      ['Undo', 'One tap takes back a mistake. And the planner now opens without a signal.'],
     ],
   },
   {
