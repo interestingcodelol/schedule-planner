@@ -292,7 +292,7 @@ export function DayPopover({ date, existing, hoursPerWorkDay, onSave, onRemove, 
         <div
           ref={modalRef}
           tabIndex={-1}
-          className="glass-card outline-none max-sm:bg-white max-sm:dark:bg-gray-900 max-sm:border-x-0 max-sm:border-b-0 rounded-t-2xl sm:rounded-b-2xl shadow-2xl w-full sm:max-w-sm overflow-hidden max-h-[90vh] max-sm:max-h-[90dvh] max-sm:pb-[env(safe-area-inset-bottom)] max-sm:animate-sheet-in overflow-y-auto"
+          className="bg-white dark:bg-gray-900 border border-gray-200/80 dark:border-gray-700/60 outline-none max-sm:border-x-0 max-sm:border-b-0 rounded-t-2xl sm:rounded-b-2xl shadow-2xl w-full sm:max-w-sm overflow-hidden max-h-[90vh] max-sm:max-h-[90dvh] max-sm:pb-[env(safe-area-inset-bottom)] max-sm:animate-sheet-in overflow-y-auto"
           role="dialog"
           aria-modal="true"
           aria-label={`Adjust actual hours used for ${format(date, 'MMMM d')}`}
@@ -416,7 +416,7 @@ export function DayPopover({ date, existing, hoursPerWorkDay, onSave, onRemove, 
       <div
         ref={modalRef}
         tabIndex={-1}
-        className="glass-card outline-none max-sm:bg-white max-sm:dark:bg-gray-900 max-sm:border-x-0 max-sm:border-b-0 rounded-t-2xl sm:rounded-b-2xl shadow-2xl w-full sm:max-w-sm overflow-hidden max-h-[90vh] max-sm:max-h-[90dvh] max-sm:pb-[env(safe-area-inset-bottom)] max-sm:animate-sheet-in flex flex-col"
+        className="bg-white dark:bg-gray-900 border border-gray-200/80 dark:border-gray-700/60 outline-none max-sm:border-x-0 max-sm:border-b-0 rounded-t-2xl sm:rounded-b-2xl shadow-2xl w-full sm:max-w-sm overflow-hidden max-h-[90vh] max-sm:max-h-[90dvh] max-sm:pb-[env(safe-area-inset-bottom)] max-sm:animate-sheet-in flex flex-col"
         role="dialog"
         aria-modal="true"
         aria-label={`${mode === 'log_past' ? 'Log past absence' : 'Plan time off'} for ${format(date, 'MMMM d')}`}
