@@ -351,9 +351,11 @@ test('viewport and accessible reflow audit', async ({ browser }, info) => {
     // End scrolls the panel only when it is a scroll container. When its
     // content fits, End scrolls the whole page instead (native behaviour),
     // and the check below would only pass if it beat that scroll animation.
-    const scrollable = await breakdown.evaluate((panel) => panel.scrollHeight > panel.clientHeight + 1)
+    const overflows = () => breakdown.evaluate((panel) => panel.scrollHeight > panel.clientHeight + 1)
     // The 200% reflow size always overflows, so the End path is always run.
-    if (size.name === 'reflow-200percent') expect(scrollable).toBe(true)
+    // It was resized just above: wait until the panel has its new height.
+    if (size.name === 'reflow-200percent') await expect.poll(overflows).toBe(true)
+    const scrollable = await overflows()
     if (scrollable) {
       await page.keyboard.press('End')
       await expect
