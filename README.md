@@ -138,7 +138,7 @@ This project is maintained by a single developer. Pull requests are not accepted
 
 ## Hosting, deploying and rolling back
 
-Notes for maintainers. The planner has no server code: both addresses serve static files only.
+Notes for maintainers. The planner itself is static files at both addresses. The one piece of server code is the small server that links devices (`linking-worker/`): it is deployed apart from the planner, answers only `/link/*` on the permanent address, and the planner works without it ([docs/linking.md](docs/linking.md)).
 
 | Address | Served by | Deployed by |
 | --- | --- | --- |
