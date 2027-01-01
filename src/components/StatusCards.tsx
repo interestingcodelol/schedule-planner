@@ -46,7 +46,12 @@ export function StatusCards() {
         value={String(Math.round(annualHours))}
         unit="hrs/yr"
         icon={<TrendingUp className="w-3.5 h-3.5 text-blue-500" aria-hidden />}
-        description={`${fmt(currentTier.hoursPerPayPeriod)} hrs/period · ${currentTier.label}`}
+        description={
+          <>
+            {fmt(currentTier.hoursPerPayPeriod)} hrs/period,{' '}
+            <span className="whitespace-nowrap">{currentTier.label}</span>
+          </>
+        }
       />
       <CompactBalanceCard
         label="Next payday"
@@ -69,7 +74,8 @@ export function StatusCards() {
                 // so don't pair it with next Dec 31's balance and cap.
                 <>
                   {fmt(carryover.projectedPayout)}h over cap paid out{' '}
-                  {format(carryover.payoutDate, 'MMM d')} · Vac {fmt(yearEnd.vacationBalance)}
+                  <span className="whitespace-nowrap">{format(carryover.payoutDate, 'MMM d')}</span>
+                  , <span className="whitespace-nowrap">Vac {fmt(yearEnd.vacationBalance)}</span>
                 </>
               ) : (
                 <>

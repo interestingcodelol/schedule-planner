@@ -11,9 +11,14 @@ import {
   getNowInZone,
 } from '../lib/timeUtils'
 import { preparePlannedEdit } from '../lib/plannedLedger'
+import { answer } from '../lib/answer'
+import { paydayLine } from '../lib/dayMoney'
+import { usePhone } from '../lib/usePhone'
+import { useSheet } from '../lib/useSheet'
 import { useFocusTrap } from '../lib/useFocusTrap'
 import { useAppState } from '../context'
-import { countWorkDays, getEffectiveCurrentBalances, projectBalance } from '../lib/projection'
+import { AnswerBox } from './AnswerBox'
+import { countWorkDays, projectBalance } from '../lib/projection'
 
 type DayPopoverMode = 'plan' | 'log_past' | 'adjust_past'
 
@@ -24,6 +29,8 @@ type SaveConfig = {
   hourSource: 'vacation' | 'sick' | 'bank' | 'any'
   note?: string
   asPastAbsence?: boolean
+  /** A sick day that runs out of sick hours: exactly what came from where. */
+  debitedFrom?: PlannedVacation['debitedFrom']
   adjustActualHoursTo?: number
 }
 
@@ -52,6 +59,11 @@ export function DayPopover({ date, existing, hoursPerWorkDay, onSave, onRemove, 
   // CalendarDay / projection.
   const todayIso = getNowInZone(state.profile.timezone || 'America/New_York').isoDate
   const isPastDay = format(date, 'yyyy-MM-dd') < todayIso
+
+  const payday = useMemo(
+    () => (isPastDay ? null : paydayLine(state, date)),
+    [state, date, isPastDay],
+  )
 
   const mode: DayPopoverMode = isPastDay ? (existing ? 'adjust_past' : 'log_past') : 'plan'
 
@@ -93,6 +105,8 @@ export function DayPopover({ date, existing, hoursPerWorkDay, onSave, onRemove, 
   const [actualHours, setActualHours] = useState<number>(existing?.actualHoursUsed ?? plannedHrs)
   const modalRef = useRef<HTMLDivElement>(null)
   useFocusTrap(modalRef, true)
+  const phone = usePhone()
+  const close = useSheet(modalRef, phone, onClose)
 
   const hoursOff =
     partialOrFull === 'full'
@@ -104,87 +118,93 @@ export function DayPopover({ date, existing, hoursPerWorkDay, onSave, onRemove, 
           Math.max(0, roundToQuarter(hhmmToHours(endTime) - hhmmToHours(startTime))),
         )
 
+  const iso = format(date, 'yyyy-MM-dd')
+  const found = useMemo(
+    () =>
+      existing || hoursOff <= 0
+        ? null
+        : answer(
+            state,
+            {
+              start: iso,
+              end: iso,
+              kind: source === 'sick' ? 'sick' : 'off',
+              hoursPerDay: partialOrFull === 'partial' ? hoursOff : undefined,
+              source: source === 'any' || source === 'sick' ? undefined : source,
+            },
+            todayIso,
+          ),
+    [existing, hoursOff, state, iso, source, partialOrFull, todayIso],
+  )
+
   // Ask the same chronological engine used by forecasts for this day's
   // actual draw: payday accruals precede PTO; payouts follow it. Editing first
   // unwinds any recorded part, then previews the replacement exactly once.
   const autoSplit = useMemo(() => {
-    if (source !== 'any' || hoursOff <= 0) return null
-    if (mode !== 'log_past') {
-      const updates = {
-        hoursPerDay: partialOrFull === 'partial' ? hoursOff : undefined,
-        actualHoursUsed:
-          existing?.hoursPerDay === (partialOrFull === 'partial' ? hoursOff : undefined)
-            ? existing?.actualHoursUsed
-            : undefined,
-        hourSource: 'any' as const,
-      }
-      const base = existing ? preparePlannedEdit(state, existing.id, updates) : state
-      const retained = existing
-        ? base.plannedVacations.find((v) => v.id === existing.id)
-        : undefined
-      const proposal: PlannedVacation = {
-        ...retained,
-        ...updates,
-        id: existing?.id ?? '__day-preview__',
-        startDate: existing?.startDate ?? format(date, 'yyyy-MM-dd'),
-        endDate: existing?.endDate ?? format(date, 'yyyy-MM-dd'),
-        hourSource: 'any',
-        locked: false,
-        kind: 'planned',
-      }
-      const projection = projectBalance(
-        {
-          ...base,
-          plannedVacations: [
-            ...base.plannedVacations.filter((v) => v.id !== proposal.id),
-            proposal,
-          ],
-        },
-        date,
-      )
-      const pending = projection.events.find(
-        (e) => e.vacationId === proposal.id && e.date === format(date, 'yyyy-MM-dd'),
-      )
-      const booked = proposal.appliedDeductions?.find(
-        (row) => row.date === format(date, 'yyyy-MM-dd'),
-      )
-      const event =
-        pending ?? (booked ? { drawn: booked.drawn, requestedHours: booked.hours } : undefined)
-      if (!event?.drawn) return { bank: 0, vacation: 0, sick: 0, short: 0 }
-      const { bank, vacation, sick } = event.drawn
-      return {
-        bank,
-        vacation,
-        sick,
-        short: Math.max(0, (event.requestedHours ?? hoursOff) - bank - vacation - sick),
-      }
+    if (!existing || source !== 'any' || hoursOff <= 0) return null
+    const updates = {
+      hoursPerDay: partialOrFull === 'partial' ? hoursOff : undefined,
+      actualHoursUsed:
+        existing.hoursPerDay === (partialOrFull === 'partial' ? hoursOff : undefined)
+          ? existing.actualHoursUsed
+          : undefined,
+      hourSource: 'any' as const,
     }
-    const eff = getEffectiveCurrentBalances(state)
-    let remaining = hoursOff
-    const bank = Math.min(remaining, Math.max(0, eff.bank))
-    remaining -= bank
-    const vacation = Math.min(remaining, Math.max(0, eff.vacation))
-    remaining -= vacation
-    const sick = Math.min(remaining, Math.max(0, eff.sick))
-    return { bank, vacation, sick, short: Math.max(0, remaining - sick) }
-  }, [source, hoursOff, mode, state, date, existing, partialOrFull])
+    const base = preparePlannedEdit(state, existing.id, updates)
+    const retained = base.plannedVacations.find((v) => v.id === existing.id)
+    const proposal: PlannedVacation = {
+      ...retained,
+      ...updates,
+      id: existing.id,
+      startDate: existing.startDate,
+      endDate: existing.endDate,
+      hourSource: 'any',
+      locked: false,
+      kind: 'planned',
+    }
+    const projection = projectBalance(
+      {
+        ...base,
+        plannedVacations: [...base.plannedVacations.filter((v) => v.id !== proposal.id), proposal],
+      },
+      date,
+    )
+    const pending = projection.events.find(
+      (e) => e.vacationId === proposal.id && e.date === format(date, 'yyyy-MM-dd'),
+    )
+    const booked = proposal.appliedDeductions?.find(
+      (row) => row.date === format(date, 'yyyy-MM-dd'),
+    )
+    const event =
+      pending ?? (booked ? { drawn: booked.drawn, requestedHours: booked.hours } : undefined)
+    if (!event?.drawn) return { bank: 0, vacation: 0, sick: 0, short: 0 }
+    const { bank, vacation, sick } = event.drawn
+    return {
+      bank,
+      vacation,
+      sick,
+      short: Math.max(0, (event.requestedHours ?? hoursOff) - bank - vacation - sick),
+    }
+  }, [source, hoursOff, state, date, existing, partialOrFull])
 
   useEffect(() => {
     const handleKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') onClose()
+      if (e.key === 'Escape') close()
     }
     document.addEventListener('keydown', handleKey)
     return () => document.removeEventListener('keydown', handleKey)
-  }, [onClose])
+  }, [close])
 
   useEffect(() => {
     modalRef.current?.focus()
+    // The sheet holds the page still by itself.
+    if (phone) return
     const previousOverflow = document.body.style.overflow
     document.body.style.overflow = 'hidden'
     return () => {
       document.body.style.overflow = previousOverflow
     }
-  }, [])
+  }, [phone])
 
   const handleSave = () => {
     if (mode === 'adjust_past') {
@@ -198,9 +218,10 @@ export function DayPopover({ date, existing, hoursPerWorkDay, onSave, onRemove, 
       hoursPerDay: partialOrFull === 'partial' ? hoursOff : undefined,
       timeOffStart: partialOrFull === 'partial' ? startTime : undefined,
       timeOffEnd: partialOrFull === 'partial' ? endTime : undefined,
-      hourSource: source,
+      hourSource: source === 'any' && found ? found.source : source,
       note: note || undefined,
-      asPastAbsence: mode === 'log_past',
+      asPastAbsence: mode === 'log_past' || !!found?.split,
+      debitedFrom: found?.split ? { ...found.split, bank: 0 } : undefined,
     }
     onSave(config)
   }
@@ -262,13 +283,16 @@ export function DayPopover({ date, existing, hoursPerWorkDay, onSave, onRemove, 
       existing.hourSource === 'any' ? 'bank/vacation/sick' : existing.hourSource
     return createPortal(
       <div
-        className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 backdrop-blur-sm p-4"
+        className="fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-black/50 sm:bg-black/40 sm:p-4 max-sm:animate-dim"
+        onClick={(e) => {
+          if (phone && e.target === e.currentTarget) close()
+        }}
         onKeyDown={stopArrowPropagation}
       >
         <div
           ref={modalRef}
           tabIndex={-1}
-          className="glass-card rounded-2xl shadow-2xl w-full max-w-sm overflow-hidden max-h-[90vh] overflow-y-auto"
+          className="bg-white dark:bg-gray-900 border border-gray-200/80 dark:border-gray-700/60 outline-none max-sm:border-x-0 max-sm:border-b-0 rounded-t-2xl sm:rounded-b-2xl shadow-2xl w-full sm:max-w-sm overflow-hidden max-h-[90vh] max-sm:max-h-[90dvh] max-sm:pb-[env(safe-area-inset-bottom)] max-sm:animate-sheet-in overflow-y-auto"
           role="dialog"
           aria-modal="true"
           aria-label={`Adjust actual hours used for ${format(date, 'MMMM d')}`}
@@ -284,8 +308,8 @@ export function DayPopover({ date, existing, hoursPerWorkDay, onSave, onRemove, 
               </div>
             </div>
             <button
-              onClick={onClose}
-              className="p-2 rounded-xl text-gray-400 hover:text-gray-600 dark:hover:text-gray-200 hover:bg-gray-100 dark:hover:bg-gray-800/60 transition-all"
+              onClick={close}
+              className="w-11 h-11 -mr-2 shrink-0 flex items-center justify-center rounded-lg text-gray-500 dark:text-gray-400 hover:text-gray-900 dark:hover:text-white"
               title="Close"
               aria-label="Close"
             >
@@ -296,7 +320,7 @@ export function DayPopover({ date, existing, hoursPerWorkDay, onSave, onRemove, 
           <div className="p-5 space-y-4">
             <div className="grid grid-cols-2 gap-3">
               <div className="rounded-xl bg-gray-50 dark:bg-gray-800/60 px-3 py-2.5">
-                <div className="text-xs font-semibold text-gray-500 dark:text-gray-400 uppercase tracking-wider">
+                <div className="text-xs font-semibold text-gray-500 dark:text-gray-400">
                   Originally
                 </div>
                 <div className="text-lg font-bold tabular-nums mt-0.5">{fmt(plannedHrs)}h</div>
@@ -307,7 +331,7 @@ export function DayPopover({ date, existing, hoursPerWorkDay, onSave, onRemove, 
                 )}
               </div>
               <div className="rounded-xl bg-blue-50 dark:bg-blue-950/30 px-3 py-2.5 border border-blue-200/50 dark:border-blue-800/30">
-                <div className="text-xs font-semibold text-blue-600 dark:text-blue-400 uppercase tracking-wider">
+                <div className="text-xs font-semibold text-blue-600 dark:text-blue-400">
                   Actually used
                 </div>
                 <div className="text-lg font-bold tabular-nums mt-0.5">{fmt(actualHours)}h</div>
@@ -315,7 +339,7 @@ export function DayPopover({ date, existing, hoursPerWorkDay, onSave, onRemove, 
             </div>
 
             <div>
-              <label className="block text-xs font-semibold text-gray-500 dark:text-gray-400 mb-1 uppercase tracking-wider">
+              <label className="block text-sm font-medium text-gray-500 dark:text-gray-400 mb-1">
                 Hours used (15-min increments)
               </label>
               <div className="flex items-center gap-2">
@@ -383,13 +407,16 @@ export function DayPopover({ date, existing, hoursPerWorkDay, onSave, onRemove, 
 
   return createPortal(
     <div
-      className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 backdrop-blur-sm p-4"
+      className="fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-black/50 sm:bg-black/40 sm:p-4 max-sm:animate-dim"
+      onClick={(e) => {
+        if (phone && e.target === e.currentTarget) close()
+      }}
       onKeyDown={stopArrowPropagation}
     >
       <div
         ref={modalRef}
         tabIndex={-1}
-        className="glass-card rounded-2xl shadow-2xl w-full max-w-sm overflow-hidden max-h-[90vh] flex flex-col"
+        className="bg-white dark:bg-gray-900 border border-gray-200/80 dark:border-gray-700/60 outline-none max-sm:border-x-0 max-sm:border-b-0 rounded-t-2xl sm:rounded-b-2xl shadow-2xl w-full sm:max-w-sm overflow-hidden max-h-[90vh] max-sm:max-h-[90dvh] max-sm:pb-[env(safe-area-inset-bottom)] max-sm:animate-sheet-in flex flex-col"
         role="dialog"
         aria-modal="true"
         aria-label={`${mode === 'log_past' ? 'Log past absence' : 'Plan time off'} for ${format(date, 'MMMM d')}`}
@@ -405,10 +432,13 @@ export function DayPopover({ date, existing, hoursPerWorkDay, onSave, onRemove, 
                 ? 'Log past absence'
                 : `${fmt(hoursOff)}h off · ${fmt(hoursPerWorkDay - hoursOff)}h working`}
             </div>
+            {payday && (
+              <p className="text-sm text-emerald-700 dark:text-emerald-400 mt-0.5">{payday}</p>
+            )}
           </div>
           <button
-            onClick={onClose}
-            className="p-2 rounded-xl text-gray-400 hover:text-gray-600 dark:hover:text-gray-200 hover:bg-gray-100 dark:hover:bg-gray-800/60 transition-all"
+            onClick={close}
+            className="w-11 h-11 -mr-2 shrink-0 flex items-center justify-center rounded-lg text-gray-500 dark:text-gray-400 hover:text-gray-900 dark:hover:text-white"
             title="Close"
             aria-label="Close"
           >
@@ -418,19 +448,12 @@ export function DayPopover({ date, existing, hoursPerWorkDay, onSave, onRemove, 
 
         <div className="p-5 space-y-5 overflow-y-auto scroll-panel">
           {existing && existing.startDate !== existing.endDate && (
-            <p className="rounded-xl bg-blue-500/10 p-3 text-xs text-blue-300">
+            <p className="rounded-xl bg-blue-500/10 p-3 text-sm text-blue-700 dark:text-blue-300">
               Editing this entire entry: {format(parseISO(existing.startDate), 'MMM d')}–
               {format(parseISO(existing.endDate), 'MMM d')}. Hours apply to each workday; removing
               it removes the whole entry.
             </p>
           )}
-          {mode === 'log_past' && (
-            <div className="rounded-xl bg-rose-50 dark:bg-rose-950/20 border border-rose-200/50 dark:border-rose-800/30 px-3 py-2.5 text-xs text-rose-700 dark:text-rose-300">
-              This will deduct hours from your current balance to keep the planner in sync with your
-              timecard system.
-            </div>
-          )}
-
           <div className="flex gap-2">
             <button
               onClick={() => setPartialOrFull('full')}
@@ -441,8 +464,8 @@ export function DayPopover({ date, existing, hoursPerWorkDay, onSave, onRemove, 
               }`}
               title="The full day"
             >
-              <CalendarOff className="w-4 h-4" />
-              Full Day
+              <CalendarOff className="w-4 h-4 max-[359px]:hidden" aria-hidden />
+              Full day
             </button>
             <button
               onClick={() => {
@@ -461,14 +484,14 @@ export function DayPopover({ date, existing, hoursPerWorkDay, onSave, onRemove, 
               }`}
               title="Part of the day (15-minute increments)"
             >
-              <Clock className="w-4 h-4" />
-              Partial Day
+              <Clock className="w-4 h-4 max-[359px]:hidden" aria-hidden />
+              Part of the day
             </button>
           </div>
 
           <div>
-            <div className="text-xs font-semibold text-gray-500 dark:text-gray-400 mb-2 uppercase tracking-wider">
-              Your day ({formatTimeLabel(workStartHHMM)} – {formatTimeLabel(workEndHHMM)})
+            <div className="text-sm font-medium text-gray-500 dark:text-gray-400 mb-2">
+              Your day, {formatTimeLabel(workStartHHMM)} to {formatTimeLabel(workEndHHMM)}
             </div>
             <div className="relative h-10 rounded-lg overflow-hidden bg-gray-200 dark:bg-gray-700">
               {partialOrFull === 'full' ? (
@@ -510,7 +533,7 @@ export function DayPopover({ date, existing, hoursPerWorkDay, onSave, onRemove, 
           {partialOrFull === 'partial' && (
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
               <div>
-                <label className="block text-xs font-semibold text-gray-500 dark:text-gray-400 mb-1 uppercase tracking-wider">
+                <label className="block text-sm font-medium text-gray-500 dark:text-gray-400 mb-1">
                   Off from
                 </label>
                 <input
@@ -523,7 +546,7 @@ export function DayPopover({ date, existing, hoursPerWorkDay, onSave, onRemove, 
                 />
               </div>
               <div>
-                <label className="block text-xs font-semibold text-gray-500 dark:text-gray-400 mb-1 uppercase tracking-wider">
+                <label className="block text-sm font-medium text-gray-500 dark:text-gray-400 mb-1">
                   Off until
                 </label>
                 <input
@@ -538,17 +561,18 @@ export function DayPopover({ date, existing, hoursPerWorkDay, onSave, onRemove, 
             </div>
           )}
           {partialOrFull === 'partial' && (
-            <p className="text-[11px] text-gray-400 dark:text-gray-500 -mt-2">
-              Type the time directly, or use ↑ ↓ arrow keys to step by 15 minutes.
+            <p className="max-sm:hidden text-[13px] text-gray-500 dark:text-gray-400 -mt-2">
+              Type a time, or use the up and down arrows for 15 minutes at a time.
             </p>
           )}
 
           <div className="space-y-3">
             <div>
-              <label className="block text-xs font-semibold text-gray-500 dark:text-gray-400 mb-1 uppercase tracking-wider">
-                {mode === 'log_past' ? 'Deduct hours from' : 'Use hours from'}
+              <label className="block text-sm font-medium text-gray-500 dark:text-gray-400 mb-1">
+                Use hours from
               </label>
               <select
+                aria-label="Use hours from"
                 value={source}
                 onChange={(e) => setSource(e.target.value as typeof source)}
                 className="w-full px-3 py-2.5 text-sm bg-gray-50 dark:bg-gray-800/60 border border-gray-200 dark:border-gray-700/60 rounded-xl focus:outline-none focus:ring-2 focus:ring-blue-500"
@@ -570,8 +594,8 @@ export function DayPopover({ date, existing, hoursPerWorkDay, onSave, onRemove, 
                 )}
               </select>
               {autoSplit && (
-                <div className="mt-1.5 rounded-lg bg-blue-50 dark:bg-blue-950/30 border border-blue-200/40 dark:border-blue-800/30 px-2.5 py-1.5 text-[11px] text-blue-700 dark:text-blue-300 animate-fade-in">
-                  <span className="font-bold uppercase tracking-wider mr-1.5">Will use:</span>
+                <div className="mt-1.5 rounded-lg bg-blue-50 dark:bg-blue-950/30 border border-blue-200/40 dark:border-blue-800/30 px-3 py-2 text-[13px] text-blue-700 dark:text-blue-300 animate-fade-in">
+                  <span className="font-bold mr-1.5">Will use:</span>
                   {autoSplit.bank > 0 || autoSplit.vacation > 0 || autoSplit.sick > 0 ? (
                     <span className="space-x-2">
                       {autoSplit.bank > 0 && (
@@ -594,7 +618,7 @@ export function DayPopover({ date, existing, hoursPerWorkDay, onSave, onRemove, 
                       )}
                     </span>
                   ) : (
-                    <span className="opacity-80">No hours available — would be a shortfall</span>
+                    <span className="opacity-80">No hours left for this</span>
                   )}
                   {autoSplit.short > 0 && (
                     <span className="ml-2 text-amber-600 dark:text-amber-400 font-bold tabular-nums">
@@ -606,16 +630,14 @@ export function DayPopover({ date, existing, hoursPerWorkDay, onSave, onRemove, 
             </div>
             <input
               type="text"
-              placeholder={
-                mode === 'log_past'
-                  ? "Note (optional, e.g. 'Flu')"
-                  : "Note (optional, e.g. 'Dentist appointment')"
-              }
+              placeholder={mode === 'log_past' ? 'Note (optional)' : 'Note (optional)'}
               value={note}
               onChange={(e) => setNote(e.target.value)}
               className="w-full px-3 py-2.5 text-sm bg-gray-50 dark:bg-gray-800/60 border border-gray-200 dark:border-gray-700/60 rounded-xl placeholder-gray-400 focus:outline-none focus:ring-2 focus:ring-blue-500"
             />
           </div>
+
+          {found && <AnswerBox answer={found} />}
 
           <div className="flex gap-2 pt-1">
             {existing && !existing.locked && (

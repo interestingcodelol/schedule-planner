@@ -44,6 +44,8 @@ jobs:
         env:
           VITE_BASE_PATH: /schedule-planner/
           VITE_BRIDGE: ${{ vars.PLANNER_BRIDGE == 'on' && 'true' || 'false' }}
+          # Devices are linked on the permanent address only.
+          VITE_LINKING: 'off'
 
       - name: Create SPA fallback (404.html)
         run: cp dist/index.html dist/404.html

@@ -23,16 +23,16 @@ describe('setup wizard', () => {
   function fillAndFinish(sick: string) {
     const onComplete = vi.fn()
     render(<SetupWizard onComplete={onComplete} />)
-    fireEvent.click(screen.getByRole('button', { name: /Set up with my info/ }))
+    fireEvent.click(screen.getByRole('button', { name: /Use my own numbers/ }))
     // Every field is reachable by its visible label.
-    fireEvent.change(screen.getByLabelText(/Hire date/), { target: { value: '2020-03-02' } })
+    fireEvent.change(screen.getByLabelText(/First work day/), { target: { value: '2020-03-02' } })
     fireEvent.change(screen.getByLabelText(/Vacation/), { target: { value: '40' } })
     fireEvent.change(screen.getByLabelText(/Sick/), { target: { value: sick } })
     fireEvent.change(screen.getByLabelText(/Bank/), { target: { value: '0' } })
     fireEvent.change(screen.getByLabelText(/Last payday/), {
       target: { value: format(subDays(new Date(), 3), 'yyyy-MM-dd') },
     })
-    expect(screen.getByLabelText(/Display name/)).toBeInTheDocument()
+    expect(screen.getByLabelText(/^Name/)).toBeInTheDocument()
     return onComplete
   }
 
@@ -52,7 +52,7 @@ describe('setup wizard', () => {
     fillAndFinish(String(defaultPolicy.sickLeaveMaxBalance + 20))
     expect(screen.getByText(/Above the default/)).toBeInTheDocument()
     fireEvent.click(screen.getByRole('button', { name: /Continue/ }))
-    expect(screen.getByText(/You're all set/)).toBeInTheDocument()
+    expect(screen.getByText(/You’re all set/)).toBeInTheDocument()
   })
 })
 

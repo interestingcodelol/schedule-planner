@@ -626,7 +626,11 @@ export function computeCarryoverCap(
  */
 export function carryoverCapForDate(state: AppState, date: Date): number | null {
   const yos = differenceInYears(date, parseISO(state.profile.hireDate))
-  return computeCarryoverCap(state.policy, computeAccrualTier(state.policy, yos))
+  const cap = computeCarryoverCap(state.policy, computeAccrualTier(state.policy, yos))
+  // For reading only: the limit is meant as a round number of hours (80 = 10
+  // days), but the rate per paycheck is rounded, so 26 of them make 79.98 or
+  // 80.08. The payouts keep counting with the exact number, as they always did.
+  return cap === null ? null : Math.round(cap * 4) / 4
 }
 
 /**
@@ -665,6 +669,10 @@ export type CarryoverOutlook = {
   payoutDate: Date | null
   /** Exact hours projected to be paid out at that haircut (0 if none). */
   projectedPayout: number
+  /** Enough over the limit to tell someone about: a quarter hour, the smallest
+   *  amount of time off that can be booked. Less than that is only paychecks
+   *  rounded to hundredths. */
+  isOver: boolean
   /** Projected vacation balance at the payout date (post-haircut). */
   projectedVacationAtPayout: number
 }
@@ -679,7 +687,7 @@ export type CarryoverOutlook = {
  */
 export function getCarryoverOutlook(state: AppState): CarryoverOutlook {
   if (state.policy.carryoverCapStrategy === 'unlimited') {
-    return { cap: null, payoutDate: null, projectedPayout: 0, projectedVacationAtPayout: 0 }
+    return { cap: null, payoutDate: null, projectedPayout: 0, isOver: false, projectedVacationAtPayout: 0 }
   }
   const tz = state.profile.timezone || DEFAULT_TZ
   const today = parseISO(getNowInZone(tz).isoDate)
@@ -699,6 +707,7 @@ export function getCarryoverOutlook(state: AppState): CarryoverOutlook {
       cap: carryoverCapForDate(state, today),
       payoutDate: null,
       projectedPayout: 0,
+      isOver: false,
       projectedVacationAtPayout: getEffectiveCurrentBalances(state).vacation,
     }
   }
@@ -716,6 +725,7 @@ export function getCarryoverOutlook(state: AppState): CarryoverOutlook {
     cap: carryoverCapForDate(state, payoutDate),
     payoutDate,
     projectedPayout,
+    isOver: projectedPayout >= 0.25,
     projectedVacationAtPayout: payoutToday
       ? r2(getEffectiveCurrentBalances(state).vacation - projectedPayout)
       : proj.vacationBalance,

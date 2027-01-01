@@ -41,7 +41,7 @@ afterEach(() => {
 })
 
 describe('chat "can I afford" edge cases', () => {
-  it('exact-match hours: 40 total, 40 needed → should say Yes (not "0 hrs short")', () => {
+  it('exact-match hours: 40 total, 40 needed → should say Yes (not "0 hours short")', () => {
     const state = makeState({
       profile: {
         displayName: 'Test User',
@@ -55,11 +55,11 @@ describe('chat "can I afford" edge cases', () => {
 
     const r = processChat('can i afford next week off', state)
     expect(r.text).toMatch(/^\*\*Yes\./)
-    expect(r.text).not.toMatch(/0 hrs short/)
+    expect(r.text).not.toMatch(/0 hours short/)
     expect(r.action).toBeDefined()
   })
 
-  it('exact-match split across pools: 20 vac + 20 sick = 40 total, 40 needed → Yes', () => {
+  it('exact-match split across pools: 20 vac + 20 sick = 40 total, 40 needed → not a plain yes, same as the page', () => {
     const state = makeState({
       profile: {
         displayName: 'Test User',
@@ -71,7 +71,8 @@ describe('chat "can I afford" edge cases', () => {
       },
     })
     const r = processChat('can i afford next week', state)
-    expect(r.text).toMatch(/^\*\*Yes\./)
+    expect(r.text).toMatch(/^\*\*Not quite\.\*\* .*hours short\. Sick hours would cover the rest\.$/)
+    expect(r.action).toBeDefined()
   })
 
   it('bank covers the gap: 0 vac + 0 sick + 40 bank → Yes', () => {
@@ -102,22 +103,22 @@ describe('chat "can I afford" edge cases', () => {
     })
     const r = processChat('can i afford next week', state)
     expect(r.text).toMatch(/Not enough hours/)
-    // Should report a positive shortfall number, not "0 hrs short".
-    expect(r.text).not.toMatch(/\b0 hrs short\b/)
-    expect(r.text).toMatch(/\d+(?:\.\d+)? hrs short/)
+    // Should report a positive shortfall number, not "0 hours short".
+    expect(r.text).not.toMatch(/\b0 hours short\b/)
+    expect(r.text).toMatch(/\d+(?:\.\d+)? hours short/)
   })
 
-  it('all-holiday range: Christmas Eve + Day → "no PTO needed"', () => {
+  it('all-holiday range: Christmas Eve + Day → "no hours needed"', () => {
     // Dec 24-25 in 2026: Dec 24 is Thu (Christmas Eve holiday), Dec 25 Fri
     // (Christmas Day). Both are policy holidays.
     const state = makeState()
     const r = processChat('take off dec 24 to dec 25', state)
-    expect(r.text).toMatch(/no PTO needed|weekends and\/or holidays/i)
+    expect(r.text).toMatch(/no hours needed|weekends and\/or holidays/i)
   })
 
-  it('downstream conflict: trip fits but breaks later plan → "Conflicts with later plans"', () => {
-    // User has 40 hrs and an already-scheduled trip in May that drains the
-    // balance to ~0. Adding "next week" (40 hrs) on top → no room for both.
+  it("downstream conflict: trip fits but breaks a later plan", () => {
+    // User has 40 hours and an already-scheduled trip in May that drains the
+    // balance to ~0. Adding "next week" (40 hours) on top → no room for both.
     const state = makeState({
       profile: {
         displayName: 'Test User',
@@ -141,11 +142,11 @@ describe('chat "can I afford" edge cases', () => {
     })
 
     const r = processChat('can i afford next week off', state)
-    expect(r.text).toMatch(/Conflicts with later plans|Not enough hours/i)
+    expect(r.text).toMatch(/Not quite|Not enough hours/i)
   })
 
-  it('floating-point jitter: sub-epsilon shortfall does not trigger "0 hrs short"', () => {
-    // 40 hrs balance, 40 hrs need, but a tier of 3.076 causes tiny float
+  it('floating-point jitter: sub-epsilon shortfall does not trigger "0 hours short"', () => {
+    // 40 hours balance, 40 hours need, but a tier of 3.076 causes tiny float
     // residue. The epsilon filter should collapse it to "affordable".
     const state = makeState({
       profile: {
@@ -158,13 +159,13 @@ describe('chat "can I afford" edge cases', () => {
       },
     })
     const r = processChat('can i afford next week', state)
-    expect(r.text).not.toMatch(/\b0 hrs short\b/)
+    expect(r.text).not.toMatch(/\b0 hours short\b/)
   })
 })
 
 describe('chat: date-range year-roll edge cases', () => {
-  // The rolled-forward notice text the parser surfaces for next-year dates.
-  const NEXT_YEAR_NOTICE = /next year/i
+  // Days that aren't in this year say so.
+  const NEXT_YEAR_NOTICE = /, 2027/
 
   it('(a) range straddling today keeps the current year (does not roll)', () => {
     // today = mid-range. "July 14-18" with today July 16 must stay 2026,
@@ -210,10 +211,9 @@ describe('chat: date-range year-roll edge cases', () => {
     expect(r.action?.endDate).toBe('2027-01-03')
   })
 
-  it('(e) single past date rolls forward and surfaces the next-year notice', () => {
+  it('(e) single past date rolls forward and says the year', () => {
     // today = July 16; "take july 7 off" already passed this year → roll to
-    // 2027 AND show the same notice ranges show (previously single dates rolled
-    // silently). July 7 2027 is a Wednesday (weekday, not a holiday) so it
+    // 2027 and say the year, as ranges do. July 7 2027 is a Wednesday (weekday, not a holiday) so it
     // produces a real plan action — unlike July 4, which lands on a weekend.
     mockToday('2026-07-16')
     const state = makeState()
@@ -271,7 +271,7 @@ describe('chat: balance + help + greetings', () => {
   it('help returns the help text', () => {
     const state = makeState()
     const r = processChat('help', state)
-    expect(r.text).toMatch(/planning/i)
+    expect(r.text).toMatch(/half day/i)
   })
 
   it('balance question returns vacation + sick + bank breakdown', () => {
@@ -317,8 +317,8 @@ describe('chat: current balance and profile-local dates', () => {
       },
     ]
     const balance = processChat("what's my balance?", state)
-    expect(balance.text).toContain('**36 total hours**')
-    expect(balance.text).toContain('Time off through today is already included')
+    expect(balance.text).toContain('**36 hours**')
+    expect(balance.text).toContain('still have planned')
     expect(processChat('hello', state).text).toContain('**36 hours**')
   })
 
@@ -343,10 +343,10 @@ describe('chat: current balance and profile-local dates', () => {
       },
     ]
     const response = processChat('How many sick days can I take?', state)
-    expect(response.text).toContain('**16 sick hrs** available now')
+    expect(response.text).toContain('**16 sick hours** available now')
     expect(response.text).toContain('**2 full sick days**')
     expect(processChat('What happens if I take 3 sick days?', state).text).toContain(
-      '**8 sick hrs short**',
+      '**8 sick hours short**',
     )
   })
 
@@ -364,8 +364,8 @@ describe('chat: current balance and profile-local dates', () => {
       },
     ]
     const response = processChat('How many sick days can I take?', state)
-    expect(response.text).toContain('**16 sick hrs** available now')
-    expect(response.text).toContain('projected Dec 31 sick balance is **12 hrs**')
+    expect(response.text).toContain('**16 sick hours** available now')
+    expect(response.text).toContain('projected Dec 31 sick balance is **12 hours**')
   })
 
   it('reads weekday ranges before matching a single weekday', () => {

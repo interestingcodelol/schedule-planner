@@ -1,4 +1,4 @@
-import { format, subYears, subDays, previousFriday, addDays } from 'date-fns'
+import { format, subYears, subDays, previousFriday, addDays, startOfWeek } from 'date-fns'
 import type { AppState } from './types'
 import { defaultPolicy } from './defaultPolicy'
 
@@ -7,6 +7,8 @@ export function generateDemoState(): AppState {
   const today = new Date()
   const hireDate = subYears(today, 3.5)
   const lastFriday = previousFriday(today)
+  /** A weekday some weeks from now, so no trip starts on a Sunday. */
+  const day = (weeks: number, weekday: number) => format(addDays(startOfWeek(today), weeks * 7 + weekday), 'yyyy-MM-dd')
 
   return {
     profile: {
@@ -28,32 +30,17 @@ export function generateDemoState(): AppState {
     },
     policy: { ...defaultPolicy },
     plannedVacations: [
-      {
-        id: 'demo-1',
-        startDate: format(addDays(today, 45), 'yyyy-MM-dd'),
-        endDate: format(addDays(today, 49), 'yyyy-MM-dd'),
-        hourSource: 'any',
-        note: 'Long weekend getaway',
-        locked: false,
-      },
-      {
-        id: 'demo-2',
-        startDate: format(addDays(today, 120), 'yyyy-MM-dd'),
-        endDate: format(addDays(today, 131), 'yyyy-MM-dd'),
-        hourSource: 'vacation',
-        note: 'Holiday trip',
-        locked: false,
-      },
-      {
-        id: 'demo-3',
-        startDate: format(addDays(today, 200), 'yyyy-MM-dd'),
-        endDate: format(addDays(today, 204), 'yyyy-MM-dd'),
-        hourSource: 'any',
-        note: 'Winter break',
-        locked: true,
-      },
+      { id: 'demo-1', startDate: day(6, 5), endDate: day(7, 1), hourSource: 'any', note: 'Long weekend', locked: false },
+      { id: 'demo-2', startDate: day(17, 1), endDate: day(18, 3), hourSource: 'vacation', note: 'Portugal', locked: false },
+      { id: 'demo-3', startDate: day(29, 4), endDate: day(29, 5), hourSource: 'any', note: 'Family visit', locked: true },
     ],
     bankHoursLog: [
+      {
+        id: 'demo-bank-0',
+        date: format(subDays(today, 17), 'yyyy-MM-dd'),
+        hours: 2.5,
+        note: 'Helped with the move',
+      },
       {
         id: 'demo-bank-1',
         date: format(subDays(today, 10), 'yyyy-MM-dd'),

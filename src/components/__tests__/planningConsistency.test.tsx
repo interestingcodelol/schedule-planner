@@ -251,8 +251,7 @@ describe('consistent calendar-local balance UX', () => {
       />,
       state,
     )
-    expect(screen.getByText('2h')).toBeInTheDocument()
-    expect(screen.getByText('3.08h')).toBeInTheDocument()
-    expect(screen.getByText(/2.92h short/)).toBeInTheDocument()
+    // 2 bank hours and the 3.08 earned that day.
+    expect(screen.getByText('It takes 8 hours, and you’d be 2.92 hours short.')).toBeInTheDocument()
   })
 })

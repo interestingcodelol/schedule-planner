@@ -65,6 +65,22 @@ export function unbookPlannedDates(state: AppState, start: string, end: string):
   }
 }
 
+/** A change to a plan, without what it took so far: that is counted here, and
+ * a copy from before the change would undo the hours just given back. */
+function withoutDraws(updates: Partial<PlannedVacation>): Partial<PlannedVacation> {
+  const own = { ...updates }
+  delete own.appliedDeductions
+  delete own.debitedFrom
+  return own
+}
+
+/** The plan as changed, with the hours of its changed days given back. */
+export function editPlanned(state: AppState, id: string, updates: Partial<PlannedVacation>): AppState {
+  const own = withoutDraws(updates)
+  const base = preparePlannedEdit(state, id, own)
+  return { ...base, plannedVacations: base.plannedVacations.map((v) => (v.id === id ? { ...v, ...own } : v)) }
+}
+
 /** Preserve unchanged booked days when editing an ongoing plan. In particular,
  * a note-only edit or extending a trip must not replay earlier shortages using
  * hours earned after that day. Only changed/removed days are reversed. */

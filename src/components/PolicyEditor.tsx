@@ -24,42 +24,75 @@ type Props = {
   onChange: (policy: PolicyConfig) => void
 }
 
+/** What a step is called elsewhere: "Years 2 to 5" are the second to the
+ *  fifth. A name someone made up themselves stays. */
+const named = (t: AccrualTier): AccrualTier =>
+  t.label && !/year/i.test(t.label)
+    ? t
+    : {
+        ...t,
+        label:
+          t.maxYears === null
+            ? `Years ${t.minYears + 1}+`
+            : t.maxYears - t.minYears === 1
+              ? `Year ${t.maxYears}`
+              : `Years ${t.minYears + 1}–${t.maxYears}`,
+      }
+
+const number =
+  'h-11 min-w-0 bg-gray-50 dark:bg-gray-800/60 text-gray-900 dark:text-gray-100 text-base border border-gray-200 dark:border-gray-700/60 rounded-xl text-center focus:outline-none focus:ring-1 focus:ring-blue-500'
+
+const daysIn = (month: number) => new Date(2024, month, 0).getDate()
+
 export function PolicyEditor({ policy, onChange }: Props) {
   const [showHolidays, setShowHolidays] = useState(false)
+  const [editing, setEditing] = useState<number | null>(null)
 
-  const updateTier = (index: number, updates: Partial<AccrualTier>) => {
-    const newTiers = [...policy.accrualTiers]
-    newTiers[index] = { ...newTiers[index], ...updates }
-    onChange({ ...policy, accrualTiers: newTiers })
+  const steps = policy.accrualTiers
+  const saveSteps = (accrualTiers: AccrualTier[]) =>
+    onChange({ ...policy, accrualTiers: accrualTiers.map(named) })
+  const changeRate = (i: number, hours: number) =>
+    saveSteps(steps.map((t, at) => (at === i ? { ...t, hoursPerPayPeriod: hours } : t)))
+  /** A step starts where the one before it ends, so one number moves both.
+   *  Half-typed years that would jump over a neighbour are left alone. */
+  const changeStart = (i: number, years: number) => {
+    const from = clampNonNegativeInt(years, steps[i].minYears),
+      end = steps[i].maxYears
+    if (from <= steps[i - 1].minYears || (end !== null && from >= end)) return
+    saveSteps(
+      steps.map((t, at) =>
+        at === i ? { ...t, minYears: from } : at === i - 1 ? { ...t, maxYears: from } : t,
+      ),
+    )
   }
-
-  const addTier = () => {
-    const lastTier = policy.accrualTiers[policy.accrualTiers.length - 1]
-    const newMin = lastTier.maxYears ?? lastTier.minYears + 5
-    // Move last tier's maxYears up
-    const updatedTiers = [...policy.accrualTiers]
-    updatedTiers[updatedTiers.length - 1] = { ...lastTier, maxYears: newMin }
-    updatedTiers.push({
-      minYears: newMin,
-      maxYears: null,
-      hoursPerPayPeriod: lastTier.hoursPerPayPeriod,
-      label: `${newMin}+ Years`,
-    })
-    onChange({ ...policy, accrualTiers: updatedTiers })
+  const addStep = () => {
+    const last = steps[steps.length - 1]
+    const from = last.maxYears ?? last.minYears + 5
+    saveSteps([
+      ...steps.slice(0, -1),
+      { ...last, maxYears: from },
+      { minYears: from, maxYears: null, hoursPerPayPeriod: last.hoursPerPayPeriod, label: '' },
+    ])
   }
-
-  const removeTier = (index: number) => {
-    if (policy.accrualTiers.length <= 1) return
-    const newTiers = policy.accrualTiers.filter((_, i) => i !== index)
-    // Ensure last tier has no upper bound
-    newTiers[newTiers.length - 1] = {
-      ...newTiers[newTiers.length - 1],
-      maxYears: null,
-    }
-    onChange({ ...policy, accrualTiers: newTiers })
+  /** The step before takes over its years. The first one's go to the next. */
+  const removeStep = (i: number) => {
+    if (steps.length <= 1) return
+    const gone = steps[i]
+    saveSteps(
+      steps.flatMap((t, at) =>
+        at === i
+          ? []
+          : i > 0 && at === i - 1
+            ? [{ ...t, maxYears: gone.maxYears }]
+            : i === 0 && at === 1
+              ? [{ ...t, minYears: gone.minYears }]
+              : [t],
+      ),
+    )
   }
 
   const addHoliday = () => {
+    setEditing(policy.holidays.length)
     onChange({
       ...policy,
       holidays: [
@@ -68,14 +101,18 @@ export function PolicyEditor({ policy, onChange }: Props) {
           type: 'fixed',
           month: 1,
           day: 1,
-          name: 'New Holiday',
+          name: 'New holiday',
           weekendObservance: 'nearest_weekday',
         },
       ],
     })
   }
 
+  const changeHoliday = (index: number, rule: (typeof policy.holidays)[number]) =>
+    onChange({ ...policy, holidays: policy.holidays.map((h, i) => (i === index ? rule : h)) })
+
   const removeHoliday = (index: number) => {
+    setEditing(null)
     onChange({
       ...policy,
       holidays: policy.holidays.filter((_, i) => i !== index),
@@ -87,104 +124,70 @@ export function PolicyEditor({ policy, onChange }: Props) {
       {/* Accrual Tiers */}
       <div>
         <h3 className="text-sm font-semibold text-gray-700 dark:text-gray-300 mb-3">
-          Accrual Tiers
+          How fast you earn vacation
         </h3>
-        <p className="text-xs text-gray-500 dark:text-gray-400 mb-3">
-          Set the vacation hours earned per pay period for each tier of service.
-          Adjust these to match your employer's accrual schedule.
+        <p className="text-[13px] text-gray-500 dark:text-gray-400 mb-3">
+          The hours each paycheck adds, by your years at work.
         </p>
-        <div className="space-y-2">
-          {policy.accrualTiers.map((tier, i) => (
-            <div
-              key={i}
-              className="flex items-center gap-2 p-3 bg-gray-50 dark:bg-gray-800/50 rounded-lg"
-            >
-              <div className="flex-1 grid grid-cols-1 sm:grid-cols-4 gap-2 items-center">
-                <input
-                  type="text"
-                  value={tier.label}
-                  onChange={(e) => updateTier(i, { label: e.target.value })}
-                  className="px-2 py-1 text-xs bg-white dark:bg-gray-800 border border-gray-200 dark:border-gray-700 rounded focus:outline-none focus:ring-1 focus:ring-blue-500"
-                  aria-label={`Tier ${i + 1} label`}
-                />
-                <div className="flex items-center gap-1 text-xs">
+        <div className="border-y border-gray-200 dark:border-gray-700/60 divide-y divide-gray-200 dark:divide-gray-700/60">
+          {steps.map((t, i) => (
+            <div key={i} className="min-h-15 flex items-center justify-between gap-2 text-sm">
+              {i === 0 ? (
+                <span>From the start</span>
+              ) : (
+                <label className="flex items-center gap-1.5 min-[360px]:gap-2 whitespace-nowrap">
+                  After
                   <NumberInput
-                    min="0"
+                    min="1"
                     step="1"
-                    value={tier.minYears}
-                    onValue={(n) =>
-                      updateTier(i, { minYears: clampNonNegativeInt(n, tier.minYears) })
-                    }
-                    className="w-12 px-1 py-1 bg-white dark:bg-gray-800 border border-gray-200 dark:border-gray-700 rounded text-center focus:outline-none focus:ring-1 focus:ring-blue-500"
-                    aria-label={`Tier ${i + 1} min years`}
+                    value={t.minYears}
+                    onValue={(n) => changeStart(i, n)}
+                    aria-label={`Years before step ${i + 1}`}
+                    className={`${number} w-11 min-[360px]:w-12`}
                   />
-                  <span className="text-gray-400">-</span>
-                  {tier.maxYears !== null ? (
-                    <NumberInput
-                      min={tier.minYears + 1}
-                      step="1"
-                      value={tier.maxYears}
-                      onValue={(n) =>
-                        updateTier(i, { maxYears: clampNonNegativeInt(n, tier.maxYears ?? tier.minYears + 1) })
-                      }
-                      className="w-12 px-1 py-1 bg-white dark:bg-gray-800 border border-gray-200 dark:border-gray-700 rounded text-center focus:outline-none focus:ring-1 focus:ring-blue-500"
-                      aria-label={`Tier ${i + 1} max years`}
-                    />
-                  ) : (
-                    <span className="text-gray-400 text-xs">No limit</span>
-                  )}
-                  <span className="text-gray-400 text-xs">yrs</span>
-                </div>
-                <div className="flex items-center gap-1 text-xs">
-                  <NumberInput
-                    step="0.01"
-                    min="0.01"
-                    value={tier.hoursPerPayPeriod}
-                    onValue={(n) =>
-                      updateTier(i, {
-                        hoursPerPayPeriod: clampPositive(
-                          n,
-                          tier.hoursPerPayPeriod || 0.01,
-                        ),
-                      })
-                    }
-                    className="w-16 px-1 py-1 bg-white dark:bg-gray-800 border border-gray-200 dark:border-gray-700 rounded text-center focus:outline-none focus:ring-1 focus:ring-blue-500"
-                    aria-label={`Tier ${i + 1} hours per pay period`}
-                  />
-                  <span className="text-gray-400">hrs/pp</span>
-                </div>
-                <div className="flex justify-end">
-                  {policy.accrualTiers.length > 1 && (
-                    <button
-                      onClick={() => removeTier(i)}
-                      className="p-2 text-gray-400 hover:text-red-500 transition-colors duration-150"
-                      aria-label={`Remove tier ${i + 1}`}
-                    >
-                      <Trash2 className="w-3.5 h-3.5" />
-                    </button>
-                  )}
-                </div>
-              </div>
+                  {t.minYears === 1 ? 'year' : 'years'}
+                </label>
+              )}
+              <span className="flex items-center gap-1.5 min-[360px]:gap-2 text-gray-500 dark:text-gray-400">
+                <NumberInput
+                  min="0.01"
+                  step="0.01"
+                  value={t.hoursPerPayPeriod}
+                  onValue={(n) => changeRate(i, clampPositive(n, t.hoursPerPayPeriod || 0.01))}
+                  aria-label={`Hours each paycheck, step ${i + 1}`}
+                  className={`${number} w-18 min-[360px]:w-20`}
+                />
+                <span className="hidden min-[360px]:inline">hours</span>
+                {steps.length > 1 && (
+                  <button
+                    onClick={() => removeStep(i)}
+                    className="w-9 h-11 -mr-2 shrink-0 flex items-center justify-center text-gray-500 dark:text-gray-400 rounded-xl"
+                    aria-label={`Remove step ${i + 1}`}
+                  >
+                    <Trash2 size={18} />
+                  </button>
+                )}
+              </span>
             </div>
           ))}
         </div>
         <button
-          onClick={addTier}
-          className="mt-2 flex items-center gap-1 text-xs text-blue-500 hover:text-blue-400 transition-colors duration-150"
+          onClick={addStep}
+          className="min-h-11 flex items-center gap-1.5 text-sm font-medium text-blue-600 dark:text-blue-400"
         >
-          <Plus className="w-3.5 h-3.5" /> Add tier
+          <Plus size={18} /> Add a step
         </button>
       </div>
 
       {/* Pay Period & Work Schedule */}
       <div>
         <h3 className="text-sm font-semibold text-gray-700 dark:text-gray-300 mb-3">
-          Pay Period & Schedule
+          Your work week
         </h3>
         <div className="grid grid-cols-2 gap-3">
           <div>
-            <label className="block text-xs text-gray-500 dark:text-gray-400 mb-1">
-              Pay period length (days)
+            <label className="block text-[13px] text-gray-500 dark:text-gray-400 mb-1">
+              Days between pay
             </label>
             <NumberInput
               min="1"
@@ -194,18 +197,15 @@ export function PolicyEditor({ policy, onChange }: Props) {
                 const raw = n
                 onChange({
                   ...policy,
-                  payPeriodLengthDays: clampNonNegativeInt(
-                    raw,
-                    policy.payPeriodLengthDays,
-                  ) || 1,
+                  payPeriodLengthDays: clampNonNegativeInt(raw, policy.payPeriodLengthDays) || 1,
                 })
               }}
-              className="w-full px-2 py-1.5 text-sm bg-gray-50 dark:bg-gray-800 border border-gray-200 dark:border-gray-700 rounded-lg focus:outline-none focus:ring-1 focus:ring-blue-500"
+              className="w-full px-3 min-h-11 text-base bg-gray-50 dark:bg-gray-800/60 text-gray-900 dark:text-gray-100 border border-gray-200 dark:border-gray-700/60 rounded-xl focus:outline-none focus:ring-1 focus:ring-blue-500"
             />
           </div>
           <div>
-            <label className="block text-xs text-gray-500 dark:text-gray-400 mb-1">
-              Hours per work day
+            <label className="block text-[13px] text-gray-500 dark:text-gray-400 mb-1">
+              Hours in a work day
             </label>
             <NumberInput
               min="0.5"
@@ -216,21 +216,18 @@ export function PolicyEditor({ policy, onChange }: Props) {
                 onChange({
                   ...policy,
                   // The loader rejects more than 24, so never save it.
-                  hoursPerWorkDay: Math.min(
-                    24,
-                    clampPositive(n, policy.hoursPerWorkDay),
-                  ),
+                  hoursPerWorkDay: Math.min(24, clampPositive(n, policy.hoursPerWorkDay)),
                 })
               }
-              className="w-full px-2 py-1.5 text-sm bg-gray-50 dark:bg-gray-800 border border-gray-200 dark:border-gray-700 rounded-lg focus:outline-none focus:ring-1 focus:ring-blue-500"
+              className="w-full px-3 min-h-11 text-base bg-gray-50 dark:bg-gray-800/60 text-gray-900 dark:text-gray-100 border border-gray-200 dark:border-gray-700/60 rounded-xl focus:outline-none focus:ring-1 focus:ring-blue-500"
             />
           </div>
         </div>
         <div className="mt-3">
-          <label className="block text-xs text-gray-500 dark:text-gray-400 mb-1">
+          <label className="block text-[13px] text-gray-500 dark:text-gray-400 mb-1">
             Work days
           </label>
-          <div className="flex flex-wrap gap-1">
+          <div className="grid grid-cols-7 gap-1">
             {['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'].map((day, i) => (
               <button
                 key={day}
@@ -240,7 +237,7 @@ export function PolicyEditor({ policy, onChange }: Props) {
                     : [...policy.workDaysPerWeek, i].sort()
                   onChange({ ...policy, workDaysPerWeek: workDays })
                 }}
-                className={`px-2 py-1 text-xs rounded ${
+                className={`min-h-11 min-w-0 text-sm rounded-xl ${
                   policy.workDaysPerWeek.includes(i)
                     ? 'bg-blue-600 text-white'
                     : 'bg-gray-100 dark:bg-gray-800 text-gray-500'
@@ -257,17 +254,17 @@ export function PolicyEditor({ policy, onChange }: Props) {
       {/* Carryover */}
       <div>
         <h3 className="text-sm font-semibold text-gray-700 dark:text-gray-300 mb-3">
-          Carryover Policy
+          What moves to the next year
         </h3>
-        <p className="text-xs text-gray-500 dark:text-gray-400 mb-3">
-          Vacation has no running maximum — it keeps accruing. Anything above the
-          carry-over cap that isn't used is paid out on the payout date below.
-          Choose "Unlimited" for no cap.
+        <p className="text-[13px] text-gray-500 dark:text-gray-400 mb-3">
+          Vacation hours keep adding up. Once a year, what you have above the limit is paid out, on
+          the first payday from the date below. For a date in January to April, hours you earned
+          since January 1 don’t count yet.
         </p>
         <div className="space-y-3">
           <div>
-            <label className="block text-xs text-gray-500 dark:text-gray-400 mb-1">
-              Cap strategy
+            <label className="block text-[13px] text-gray-500 dark:text-gray-400 mb-1">
+              The limit is
             </label>
             <select
               value={policy.carryoverCapStrategy}
@@ -277,17 +274,17 @@ export function PolicyEditor({ policy, onChange }: Props) {
                   carryoverCapStrategy: e.target.value as PolicyConfig['carryoverCapStrategy'],
                 })
               }
-              className="w-full px-2 py-1.5 text-sm bg-gray-50 dark:bg-gray-800 border border-gray-200 dark:border-gray-700 rounded-lg focus:outline-none focus:ring-1 focus:ring-blue-500"
+              className="w-full px-3 min-h-11 text-base bg-gray-50 dark:bg-gray-800/60 text-gray-900 dark:text-gray-100 border border-gray-200 dark:border-gray-700/60 rounded-xl focus:outline-none focus:ring-1 focus:ring-blue-500"
             >
-              <option value="annual_accrual">Annual accrual (current tier)</option>
-              <option value="fixed_hours">Fixed hours</option>
-              <option value="unlimited">Unlimited</option>
+              <option value="annual_accrual">What you earn in a year</option>
+              <option value="fixed_hours">A number of hours</option>
+              <option value="unlimited">No limit</option>
             </select>
           </div>
           {policy.carryoverCapStrategy === 'fixed_hours' && (
             <div>
-              <label className="block text-xs text-gray-500 dark:text-gray-400 mb-1">
-                Fixed cap (hours)
+              <label className="block text-[13px] text-gray-500 dark:text-gray-400 mb-1">
+                The limit, in hours
               </label>
               <NumberInput
                 min="0"
@@ -296,20 +293,17 @@ export function PolicyEditor({ policy, onChange }: Props) {
                 onValue={(n) =>
                   onChange({
                     ...policy,
-                    carryoverFixedCap: clampNonNegativeInt(
-                      n,
-                      policy.carryoverFixedCap ?? 0,
-                    ),
+                    carryoverFixedCap: clampNonNegativeInt(n, policy.carryoverFixedCap ?? 0),
                   })
                 }
-                className="w-full px-2 py-1.5 text-sm bg-gray-50 dark:bg-gray-800 border border-gray-200 dark:border-gray-700 rounded-lg focus:outline-none focus:ring-1 focus:ring-blue-500"
+                className="w-full px-3 min-h-11 text-base bg-gray-50 dark:bg-gray-800/60 text-gray-900 dark:text-gray-100 border border-gray-200 dark:border-gray-700/60 rounded-xl focus:outline-none focus:ring-1 focus:ring-blue-500"
               />
             </div>
           )}
           <div className="grid grid-cols-2 gap-3">
             <div>
-              <label className="block text-xs text-gray-500 dark:text-gray-400 mb-1">
-                Payout month
+              <label className="block text-[13px] text-gray-500 dark:text-gray-400 mb-1">
+                Paid out in
               </label>
               <select
                 value={policy.carryoverPayoutDate.month}
@@ -323,7 +317,7 @@ export function PolicyEditor({ policy, onChange }: Props) {
                     },
                   })
                 }}
-                className="w-full px-2 py-1.5 text-sm bg-gray-50 dark:bg-gray-800 border border-gray-200 dark:border-gray-700 rounded-lg focus:outline-none focus:ring-1 focus:ring-blue-500"
+                className="w-full px-3 min-h-11 text-base bg-gray-50 dark:bg-gray-800/60 text-gray-900 dark:text-gray-100 border border-gray-200 dark:border-gray-700/60 rounded-xl focus:outline-none focus:ring-1 focus:ring-blue-500"
               >
                 {Array.from({ length: 12 }, (_, i) => (
                   <option key={i + 1} value={i + 1}>
@@ -333,8 +327,8 @@ export function PolicyEditor({ policy, onChange }: Props) {
               </select>
             </div>
             <div>
-              <label className="block text-xs text-gray-500 dark:text-gray-400 mb-1">
-                Payout day
+              <label className="block text-[13px] text-gray-500 dark:text-gray-400 mb-1">
+                From day
               </label>
               <NumberInput
                 min="1"
@@ -345,14 +339,11 @@ export function PolicyEditor({ policy, onChange }: Props) {
                     ...policy,
                     carryoverPayoutDate: {
                       ...policy.carryoverPayoutDate,
-                      day: clampDayForMonth(
-                        n,
-                        policy.carryoverPayoutDate.month,
-                      ),
+                      day: clampDayForMonth(n, policy.carryoverPayoutDate.month),
                     },
                   })
                 }
-                className="w-full px-2 py-1.5 text-sm bg-gray-50 dark:bg-gray-800 border border-gray-200 dark:border-gray-700 rounded-lg focus:outline-none focus:ring-1 focus:ring-blue-500"
+                className="w-full px-3 min-h-11 text-base bg-gray-50 dark:bg-gray-800/60 text-gray-900 dark:text-gray-100 border border-gray-200 dark:border-gray-700/60 rounded-xl focus:outline-none focus:ring-1 focus:ring-blue-500"
               />
             </div>
           </div>
@@ -361,13 +352,11 @@ export function PolicyEditor({ policy, onChange }: Props) {
 
       {/* Sick Leave */}
       <div>
-        <h3 className="text-sm font-semibold text-gray-700 dark:text-gray-300 mb-3">
-          Sick Leave
-        </h3>
+        <h3 className="text-sm font-semibold text-gray-700 dark:text-gray-300 mb-3">Sick hours</h3>
         <div className="grid grid-cols-2 gap-3">
           <div>
-            <label className="block text-xs text-gray-500 dark:text-gray-400 mb-1">
-              Annual grant (hours)
+            <label className="block text-[13px] text-gray-500 dark:text-gray-400 mb-1">
+              New each year
             </label>
             <NumberInput
               min="0"
@@ -376,18 +365,15 @@ export function PolicyEditor({ policy, onChange }: Props) {
               onValue={(n) =>
                 onChange({
                   ...policy,
-                  sickLeaveAnnualGrant: clampNonNegativeInt(
-                    n,
-                    policy.sickLeaveAnnualGrant,
-                  ),
+                  sickLeaveAnnualGrant: clampNonNegativeInt(n, policy.sickLeaveAnnualGrant),
                 })
               }
-              className="w-full px-2 py-1.5 text-sm bg-gray-50 dark:bg-gray-800 border border-gray-200 dark:border-gray-700 rounded-lg focus:outline-none focus:ring-1 focus:ring-blue-500"
+              className="w-full px-3 min-h-11 text-base bg-gray-50 dark:bg-gray-800/60 text-gray-900 dark:text-gray-100 border border-gray-200 dark:border-gray-700/60 rounded-xl focus:outline-none focus:ring-1 focus:ring-blue-500"
             />
           </div>
           <div>
-            <label className="block text-xs text-gray-500 dark:text-gray-400 mb-1">
-              Max balance (hours)
+            <label className="block text-[13px] text-gray-500 dark:text-gray-400 mb-1">
+              Most you can have
             </label>
             <NumberInput
               min="0"
@@ -396,19 +382,16 @@ export function PolicyEditor({ policy, onChange }: Props) {
               onValue={(n) =>
                 onChange({
                   ...policy,
-                  sickLeaveMaxBalance: clampNonNegativeInt(
-                    n,
-                    policy.sickLeaveMaxBalance,
-                  ),
+                  sickLeaveMaxBalance: clampNonNegativeInt(n, policy.sickLeaveMaxBalance),
                 })
               }
-              className="w-full px-2 py-1.5 text-sm bg-gray-50 dark:bg-gray-800 border border-gray-200 dark:border-gray-700 rounded-lg focus:outline-none focus:ring-1 focus:ring-blue-500"
+              className="w-full px-3 min-h-11 text-base bg-gray-50 dark:bg-gray-800/60 text-gray-900 dark:text-gray-100 border border-gray-200 dark:border-gray-700/60 rounded-xl focus:outline-none focus:ring-1 focus:ring-blue-500"
             />
           </div>
         </div>
         <div className="mt-3">
-          <label className="block text-xs text-gray-500 dark:text-gray-400 mb-1">
-            Carry-over cap (hours)
+          <label className="block text-[13px] text-gray-500 dark:text-gray-400 mb-1">
+            Most that moves to the next year
           </label>
           <NumberInput
             min="0"
@@ -417,158 +400,143 @@ export function PolicyEditor({ policy, onChange }: Props) {
             onValue={(n) =>
               onChange({
                 ...policy,
-                sickLeaveCarryoverCap: clampNonNegativeInt(
-                  n,
-                  policy.sickLeaveCarryoverCap ?? 40,
-                ),
+                sickLeaveCarryoverCap: clampNonNegativeInt(n, policy.sickLeaveCarryoverCap ?? 40),
               })
             }
-            className="w-full px-2 py-1.5 text-sm bg-gray-50 dark:bg-gray-800 border border-gray-200 dark:border-gray-700 rounded-lg focus:outline-none focus:ring-1 focus:ring-blue-500"
+            className="w-full px-3 min-h-11 text-base bg-gray-50 dark:bg-gray-800/60 text-gray-900 dark:text-gray-100 border border-gray-200 dark:border-gray-700/60 rounded-xl focus:outline-none focus:ring-1 focus:ring-blue-500"
           />
-          <p className="text-xs text-gray-500 dark:text-gray-400 mt-1">
-            Sick hours up to this amount carry into next year; the excess is forfeited on Jan 1 (sick time is never paid out). Set this equal to the max balance for no forfeiture.
+          <p className="text-[13px] text-gray-500 dark:text-gray-400 mt-1">
+            What you have above it ends on January 1. Sick hours are never paid out. If none of
+            yours end, make it the same as the most you can have.
           </p>
         </div>
       </div>
 
       {/* Bank Hours */}
       <div>
-        <h3 className="text-sm font-semibold text-gray-700 dark:text-gray-300 mb-3">
-          Bank Hours
-        </h3>
+        <h3 className="text-sm font-semibold text-gray-700 dark:text-gray-300 mb-3">Bank hours</h3>
         <label className="flex items-center gap-2 mb-3 cursor-pointer select-none">
           <input
             type="checkbox"
             checked={!policy.hideBankHours}
-            onChange={(e) =>
-              onChange({ ...policy, hideBankHours: !e.target.checked })
-            }
+            onChange={(e) => onChange({ ...policy, hideBankHours: !e.target.checked })}
             className="w-4 h-4 rounded accent-blue-600"
           />
-          <span className="text-xs text-gray-600 dark:text-gray-300">
-            Show bank hours
-          </span>
+          <span className="text-[13px] text-gray-600 dark:text-gray-300">Show bank hours</span>
         </label>
-        <p className="text-xs text-gray-500 dark:text-gray-400 mb-3">
-          Turn this off if your plan doesn't include bank hours — it removes all
-          bank-hours cards and references from the app.
+        <p className="text-[13px] text-gray-500 dark:text-gray-400 mb-3">
+          Extra hours you worked. If your job doesn’t have them, switch this off and they’re gone
+          from every page.
         </p>
         {policy.hideBankHours ? null : (
-        <div className="grid grid-cols-2 gap-3">
-          <div>
-            <label className="block text-xs text-gray-500 dark:text-gray-400 mb-1">
-              First payout date (month/day)
-            </label>
-            <div className="flex gap-1">
+          <div className="grid grid-cols-2 gap-3">
+            <div>
+              <label className="block text-[13px] text-gray-500 dark:text-gray-400 mb-1">
+                First date they’re paid out
+              </label>
+              <div className="flex gap-1">
+                <select
+                  value={policy.bankHoursPayoutStart.month}
+                  onChange={(e) => {
+                    const month = Number(e.target.value)
+                    onChange({
+                      ...policy,
+                      bankHoursPayoutStart: {
+                        month,
+                        day: clampDayForMonth(policy.bankHoursPayoutStart.day, month),
+                      },
+                    })
+                  }}
+                  className="flex-1 px-3 min-h-11 text-base bg-gray-50 dark:bg-gray-800/60 text-gray-900 dark:text-gray-100 border border-gray-200 dark:border-gray-700/60 rounded-xl focus:outline-none focus:ring-1 focus:ring-blue-500"
+                >
+                  {Array.from({ length: 12 }, (_, i) => (
+                    <option key={i + 1} value={i + 1}>
+                      {new Date(2000, i).toLocaleString('en', { month: 'short' })}
+                    </option>
+                  ))}
+                </select>
+                <NumberInput
+                  min="1"
+                  max={DAYS_IN_MONTH[policy.bankHoursPayoutStart.month - 1] ?? 31}
+                  value={policy.bankHoursPayoutStart.day}
+                  onValue={(n) =>
+                    onChange({
+                      ...policy,
+                      bankHoursPayoutStart: {
+                        ...policy.bankHoursPayoutStart,
+                        day: clampDayForMonth(n, policy.bankHoursPayoutStart.month),
+                      },
+                    })
+                  }
+                  className="w-14 px-3 min-h-11 text-base bg-gray-50 dark:bg-gray-800/60 text-gray-900 dark:text-gray-100 border border-gray-200 dark:border-gray-700/60 rounded-xl text-center focus:outline-none focus:ring-1 focus:ring-blue-500"
+                />
+              </div>
+            </div>
+            <div>
+              <label className="block text-[13px] text-gray-500 dark:text-gray-400 mb-1">
+                Second date
+              </label>
+              <div className="flex gap-1">
+                <select
+                  value={policy.bankHoursPayoutEnd.month}
+                  onChange={(e) => {
+                    const month = Number(e.target.value)
+                    onChange({
+                      ...policy,
+                      bankHoursPayoutEnd: {
+                        month,
+                        day: clampDayForMonth(policy.bankHoursPayoutEnd.day, month),
+                      },
+                    })
+                  }}
+                  className="flex-1 px-3 min-h-11 text-base bg-gray-50 dark:bg-gray-800/60 text-gray-900 dark:text-gray-100 border border-gray-200 dark:border-gray-700/60 rounded-xl focus:outline-none focus:ring-1 focus:ring-blue-500"
+                >
+                  {Array.from({ length: 12 }, (_, i) => (
+                    <option key={i + 1} value={i + 1}>
+                      {new Date(2000, i).toLocaleString('en', { month: 'short' })}
+                    </option>
+                  ))}
+                </select>
+                <NumberInput
+                  min="1"
+                  max={DAYS_IN_MONTH[policy.bankHoursPayoutEnd.month - 1] ?? 31}
+                  value={policy.bankHoursPayoutEnd.day}
+                  onValue={(n) =>
+                    onChange({
+                      ...policy,
+                      bankHoursPayoutEnd: {
+                        ...policy.bankHoursPayoutEnd,
+                        day: clampDayForMonth(n, policy.bankHoursPayoutEnd.month),
+                      },
+                    })
+                  }
+                  className="w-14 px-3 min-h-11 text-base bg-gray-50 dark:bg-gray-800/60 text-gray-900 dark:text-gray-100 border border-gray-200 dark:border-gray-700/60 rounded-xl text-center focus:outline-none focus:ring-1 focus:ring-blue-500"
+                />
+              </div>
+            </div>
+            <div className="col-span-2">
+              <label className="block text-[13px] text-gray-500 dark:text-gray-400 mb-1">
+                Paid out
+              </label>
               <select
-                value={policy.bankHoursPayoutStart.month}
-                onChange={(e) => {
-                  const month = Number(e.target.value)
+                aria-label="When bank hours are paid out"
+                value={policy.bankHoursPayoutTiming ?? 'payday'}
+                onChange={(e) =>
                   onChange({
                     ...policy,
-                    bankHoursPayoutStart: {
-                      month,
-                      day: clampDayForMonth(policy.bankHoursPayoutStart.day, month),
-                    },
-                  })
-                }}
-                className="flex-1 px-2 py-1.5 text-sm bg-gray-50 dark:bg-gray-800 border border-gray-200 dark:border-gray-700 rounded-lg focus:outline-none focus:ring-1 focus:ring-blue-500"
-              >
-                {Array.from({ length: 12 }, (_, i) => (
-                  <option key={i + 1} value={i + 1}>
-                    {new Date(2000, i).toLocaleString('en', { month: 'short' })}
-                  </option>
-                ))}
-              </select>
-              <NumberInput
-                min="1"
-                max={DAYS_IN_MONTH[policy.bankHoursPayoutStart.month - 1] ?? 31}
-                value={policy.bankHoursPayoutStart.day}
-                onValue={(n) =>
-                  onChange({
-                    ...policy,
-                    bankHoursPayoutStart: {
-                      ...policy.bankHoursPayoutStart,
-                      day: clampDayForMonth(
-                        n,
-                        policy.bankHoursPayoutStart.month,
-                      ),
-                    },
+                    bankHoursPayoutTiming: e.target.value as 'payday' | 'exact_date',
                   })
                 }
-                className="w-14 px-2 py-1.5 text-sm bg-gray-50 dark:bg-gray-800 border border-gray-200 dark:border-gray-700 rounded-lg text-center focus:outline-none focus:ring-1 focus:ring-blue-500"
-              />
-            </div>
-          </div>
-          <div>
-            <label className="block text-xs text-gray-500 dark:text-gray-400 mb-1">
-              Second payout date (month/day)
-            </label>
-            <div className="flex gap-1">
-              <select
-                value={policy.bankHoursPayoutEnd.month}
-                onChange={(e) => {
-                  const month = Number(e.target.value)
-                  onChange({
-                    ...policy,
-                    bankHoursPayoutEnd: {
-                      month,
-                      day: clampDayForMonth(policy.bankHoursPayoutEnd.day, month),
-                    },
-                  })
-                }}
-                className="flex-1 px-2 py-1.5 text-sm bg-gray-50 dark:bg-gray-800 border border-gray-200 dark:border-gray-700 rounded-lg focus:outline-none focus:ring-1 focus:ring-blue-500"
+                className="w-full px-3 min-h-11 text-base bg-gray-50 dark:bg-gray-800/60 text-gray-900 dark:text-gray-100 border border-gray-200 dark:border-gray-700/60 rounded-xl focus:outline-none focus:ring-1 focus:ring-blue-500"
               >
-                {Array.from({ length: 12 }, (_, i) => (
-                  <option key={i + 1} value={i + 1}>
-                    {new Date(2000, i).toLocaleString('en', { month: 'short' })}
-                  </option>
-                ))}
+                <option value="exact_date">On the date itself</option>
+                <option value="payday">On the first payday from then</option>
               </select>
-              <NumberInput
-                min="1"
-                max={DAYS_IN_MONTH[policy.bankHoursPayoutEnd.month - 1] ?? 31}
-                value={policy.bankHoursPayoutEnd.day}
-                onValue={(n) =>
-                  onChange({
-                    ...policy,
-                    bankHoursPayoutEnd: {
-                      ...policy.bankHoursPayoutEnd,
-                      day: clampDayForMonth(
-                        n,
-                        policy.bankHoursPayoutEnd.month,
-                      ),
-                    },
-                  })
-                }
-                className="w-14 px-2 py-1.5 text-sm bg-gray-50 dark:bg-gray-800 border border-gray-200 dark:border-gray-700 rounded-lg text-center focus:outline-none focus:ring-1 focus:ring-blue-500"
-              />
             </div>
+            <p className="col-span-2 text-[13px] text-gray-500 dark:text-gray-400 leading-snug">
+              All of them are paid out on each date. Only once a year? Set both dates the same.
+            </p>
           </div>
-          <div className="col-span-2">
-            <label className="block text-xs text-gray-500 dark:text-gray-400 mb-1">
-              Paid out
-            </label>
-            <select
-              aria-label="When bank hours are paid out"
-              value={policy.bankHoursPayoutTiming ?? 'payday'}
-              onChange={(e) =>
-                onChange({
-                  ...policy,
-                  bankHoursPayoutTiming: e.target.value as 'payday' | 'exact_date',
-                })
-              }
-              className="w-full px-2 py-1.5 text-sm bg-gray-50 dark:bg-gray-800 border border-gray-200 dark:border-gray-700 rounded-lg focus:outline-none focus:ring-1 focus:ring-blue-500"
-            >
-              <option value="exact_date">On the payout date itself (e.g. Dec 31)</option>
-              <option value="payday">On the first payday on or after it</option>
-            </select>
-          </div>
-          <p className="col-span-2 text-xs text-gray-400 dark:text-gray-500 leading-snug">
-            All banked hours are paid out on each date. Paid out only once a year?
-            Set both dates the same.
-          </p>
-        </div>
         )}
       </div>
 
@@ -591,23 +559,82 @@ export function PolicyEditor({ policy, onChange }: Props) {
             {policy.holidays.map((rule, i) => (
               <div
                 key={i}
-                className="flex items-center gap-2 p-2 bg-gray-50 dark:bg-gray-800/50 rounded-lg text-xs"
+                className="flex items-center gap-1 pl-3 border border-gray-200 dark:border-gray-700/60 rounded-xl text-sm"
               >
-                <span className="flex-1 truncate">{formatHolidayRule(rule)}</span>
+                {rule.type === 'fixed' && editing === i ? (
+                  <span className="flex-1 min-w-0 py-2 flex flex-wrap items-center gap-2">
+                    <input
+                      value={rule.name}
+                      onChange={(e) => changeHoliday(i, { ...rule, name: e.target.value })}
+                      aria-label={`Holiday ${i + 1} name`}
+                      className="flex-1 basis-40 min-w-0 h-11 px-3 bg-gray-50 dark:bg-gray-800/60 text-gray-900 dark:text-gray-100 text-base border border-gray-200 dark:border-gray-700/60 rounded-xl"
+                    />
+                    <span className="flex gap-2">
+                      <select
+                        value={rule.month}
+                        onChange={(e) =>
+                          changeHoliday(i, {
+                            ...rule,
+                            month: Number(e.target.value),
+                            day: Math.min(rule.day, daysIn(Number(e.target.value))),
+                          })
+                        }
+                        aria-label={`${rule.name} month`}
+                        className="h-11 px-2 bg-gray-50 dark:bg-gray-800/60 text-gray-900 dark:text-gray-100 text-base border border-gray-200 dark:border-gray-700/60 rounded-xl"
+                      >
+                        {Array.from({ length: 12 }, (_, m) => (
+                          <option key={m} value={m + 1}>
+                            {new Date(2024, m, 1).toLocaleString('en', { month: 'short' })}
+                          </option>
+                        ))}
+                      </select>
+                      <NumberInput
+                        min="1"
+                        max={daysIn(rule.month)}
+                        step="1"
+                        value={rule.day}
+                        onValue={(n) =>
+                          changeHoliday(i, {
+                            ...rule,
+                            day: Math.min(
+                              daysIn(rule.month),
+                              Math.max(1, Math.round(n) || rule.day),
+                            ),
+                          })
+                        }
+                        aria-label={`${rule.name} day`}
+                        className="w-14 h-11 bg-gray-50 dark:bg-gray-800/60 text-gray-900 dark:text-gray-100 text-base border border-gray-200 dark:border-gray-700/60 rounded-xl text-center"
+                      />
+                    </span>
+                  </span>
+                ) : (
+                  <>
+                    <span className="flex-1 min-w-0 py-2.5">{formatHolidayRule(rule)}</span>
+                    {rule.type === 'fixed' && (
+                      <button
+                        onClick={() => setEditing(i)}
+                        className="min-h-11 px-2 font-medium text-blue-600 dark:text-blue-400 rounded-xl"
+                        aria-label={`Change ${rule.name}`}
+                      >
+                        Change
+                      </button>
+                    )}
+                  </>
+                )}
                 <button
                   onClick={() => removeHoliday(i)}
-                  className="p-2 text-gray-400 hover:text-red-500 transition-colors duration-150"
+                  className="w-11 h-11 shrink-0 flex items-center justify-center text-gray-500 dark:text-gray-400 rounded-xl"
                   aria-label={`Remove ${rule.name}`}
                 >
-                  <Trash2 className="w-3 h-3" />
+                  <Trash2 size={18} />
                 </button>
               </div>
             ))}
             <button
               onClick={addHoliday}
-              className="flex items-center gap-1 text-xs text-blue-500 hover:text-blue-400 transition-colors duration-150"
+              className="min-h-11 flex items-center gap-1.5 text-sm font-medium text-blue-600 dark:text-blue-400"
             >
-              <Plus className="w-3.5 h-3.5" /> Add holiday
+              <Plus size={18} /> Add a holiday
             </button>
           </div>
         )}

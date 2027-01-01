@@ -241,3 +241,7 @@ export function formatHolidayRule(rule: HolidayRule): string {
     }
   }
 }
+
+/** A holiday's name where the whole one would be cut off. */
+export const shortHoliday = (name: string) =>
+  name.replace('Martin Luther King Jr.', 'MLK').replace('Day after', 'After')

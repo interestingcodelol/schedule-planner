@@ -27,6 +27,14 @@ export default defineConfig({
         hasTouch: true,
       },
     },
+    // Safari's engine, where it is installed: WEBKIT=1 npm run test:visual
+    ...(process.env.WEBKIT
+      ? [
+          { name: 'iphone', use: { ...devices['iPhone 15'] } },
+          { name: 'iphone-small', use: { ...devices['iPhone SE'] } },
+          { name: 'safari', use: { ...devices['Desktop Safari'], viewport: { width: 1440, height: 1000 } } },
+        ]
+      : []),
   ],
   webServer: [
     {

@@ -52,13 +52,13 @@ export class LazyPanelBoundary extends Component<Props, State> {
     return (
       <div
         role="alert"
-        className="fixed bottom-4 left-1/2 -translate-x-1/2 z-50 w-[min(92vw,26rem)] glass-card rounded-xl p-3 pl-4 text-sm flex items-center gap-3"
+        className="toast fixed left-1/2 -translate-x-1/2 z-50 w-[min(92vw,26rem)] bg-white dark:bg-gray-900 border border-gray-300 dark:border-gray-600 rounded-xl py-1 pl-4 text-sm leading-snug flex items-center gap-2"
       >
-        <span className="flex-1">This part of the planner could not load. Your data is safe.</span>
+        <span className="flex-1">This part didn’t open. Your plan is safe.</span>
         <button
           type="button"
           onClick={() => window.location.reload()}
-          className="shrink-0 rounded-lg bg-sky-600 px-3 py-1.5 font-medium text-white hover:bg-sky-500 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-sky-300"
+          className="shrink-0 min-h-11 px-2 text-blue-600 dark:text-blue-400 font-semibold"
         >
           Reload
         </button>
@@ -66,9 +66,9 @@ export class LazyPanelBoundary extends Component<Props, State> {
           type="button"
           onClick={this.dismiss}
           aria-label="Dismiss"
-          className="shrink-0 rounded-lg p-1.5 text-gray-400 hover:text-gray-200 hover:bg-white/5 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-sky-300"
+          className="shrink-0 w-11 h-11 flex items-center justify-center text-gray-500 dark:text-gray-400"
         >
-          <X className="w-4 h-4" aria-hidden />
+          <X size={18} aria-hidden />
         </button>
       </div>
     )
