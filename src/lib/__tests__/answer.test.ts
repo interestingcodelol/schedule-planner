@@ -140,3 +140,31 @@ describe('low on hours', () => {
     expect([0, 8, 15.99, 16, 46.15].map((n) => isLow(n, 8))).toEqual([true, true, true, false, false])
   })
 })
+
+describe('the hours behind the answer', () => {
+  it('says what it needs, at the start and after, when a later trip comes up short', () => {
+    const a = off(planner(), '2027-03-15', '2027-03-19')
+    expect(a).toMatchObject({ yes: false })
+    expect(a.sentence).toMatch(/^Portugal would be/)
+    const left = (day: string) => projectBalance(planner(), parseISO(day)).vacationBalance
+    const before = Math.round(left('2027-03-14') * 100) / 100
+    expect(a.facts).toMatch(/^It needs 40 hours\. /)
+    expect(a.facts).toContain(`${before} vacation hours at the start and ${Math.round((left('2027-03-19') - 40) * 100) / 100} after.`)
+  })
+  it('leaves out what the sentence already says', () => {
+    const short = sick(planner({ currentSickHours: 0, currentVacationHours: 76 }))
+    expect(short.facts).toBe('You have 0 sick hours now and would have 0 after.')
+    expect(off(planner(), '2027-02-05').facts).toBe("You'd have 89.24 left after it.")
+    const alone = off(planner({}, []), '2026-12-29')
+    expect(alone.sentence).toMatch(/You keep/)
+    expect(alone.facts).toBeNull()
+  })
+  it('says what vacation is left when a sick day borrows from it', () => {
+    expect(sick(planner({ currentSickHours: 5 })).facts).toBe("You'd have 85 vacation hours left.")
+  })
+  it('says the start once, and what is left once', () => {
+    const a = off(planner({ currentBankHours: 4 }, []), '2026-12-29')
+    expect(a.sentence).toBe('It costs 8 hours, 4 from the bank first. You keep 84.')
+    expect(a.facts).toBe('You have 92 vacation and bank hours now.')
+  })
+})

@@ -11,7 +11,7 @@ export function AnswerBox({
   note?: string
   onFix?: (fix: Fix) => void
 }) {
-  const { yes, word, sentence, plans, morePlans, fixes } = answer
+  const { yes, word, sentence, facts, plans, morePlans, fixes } = answer
   const trouble = plans.filter((p) => !p.covered)
   return (
     <div
@@ -37,6 +37,9 @@ export function AnswerBox({
       <p className="mt-1 leading-snug text-gray-700 dark:text-gray-200">{keepDates(sentence)}</p>
       {note && (
         <p className="mt-1 leading-snug text-gray-700 dark:text-gray-200">{keepDates(note)}</p>
+      )}
+      {facts && (
+        <p className="mt-1 leading-snug text-gray-500 dark:text-gray-400">{keepDates(facts)}</p>
       )}
       {/* When all is well the sentence says so; a list only when a trip is not. */}
       {trouble.length > 0 && plans.length > 1 && (

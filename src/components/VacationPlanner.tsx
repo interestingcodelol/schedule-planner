@@ -193,7 +193,7 @@ export function VacationPlanner() {
         </p>
       </div>
 
-      <div className="planner-form px-5 py-3 border-b border-gray-200/60 dark:border-gray-700/40 space-y-3">
+      <div className="planner-form px-5 pt-3 pb-5 border-b border-gray-200/60 dark:border-gray-700/40 space-y-3">
         {/* Side by side once each field can show a full date and its picker
             icon; stacked on the narrowest phones. */}
         <div className="grid grid-cols-1 min-[400px]:grid-cols-2 gap-3">

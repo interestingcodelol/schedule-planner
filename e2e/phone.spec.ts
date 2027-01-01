@@ -63,6 +63,9 @@ test('the calendar turns with a swipe and leaves the page alone otherwise', asyn
   await expect(page.getByRole('heading', { name: 'February 2027' })).toBeVisible()
   await expect(days.getByLabel(/^January 31, 2027/)).toHaveCSS('opacity', '0.08')
   await expect(days.getByLabel(/^February 1, 2027/)).toHaveCSS('opacity', '1')
+  // What a small day has no room for is said underneath.
+  await expect(page.getByText('Feb 12: 4.94 hours paid out')).toBeVisible()
+  await expect(page.getByText("Feb 15: Presidents' Day")).toBeVisible()
   await drag(days, { x: 180 })
   await expect(page.getByRole('heading', { name: 'January 2027' })).toBeVisible()
   await drag(days, { y: -160 })

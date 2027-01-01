@@ -505,6 +505,26 @@ test('viewport and accessible reflow audit', async ({ browser }, info) => {
   )
 })
 
+test('the line about a phone takes nothing from the calendar', async ({ page }, info) => {
+  test.skip(!/desktop|safari/.test(info.project.name), 'Computers only')
+  await seed(page)
+  for (const size of [{ width: 1366, height: 768 }, { width: 1440, height: 800 }]) {
+    await page.setViewportSize(size)
+    await page.goto('/')
+    const row = async () => (await page.locator('.calendar-day').nth(15).boundingBox())!.height
+    const line = page.getByText('Want this plan on your phone too?')
+    await expect(line).toBeVisible()
+    const showing = await row()
+    await page.screenshot({ path: info.outputPath(`line-${size.width}.png`) })
+    await line.locator('..').getByRole('button', { name: 'Close' }).click()
+    await expect(line).toHaveCount(0)
+    expect(await row()).toBeCloseTo(showing, 0)
+    await page.evaluate(() => {
+      for (const key of Object.keys(localStorage)) if (/line/.test(key)) localStorage.removeItem(key)
+    })
+  }
+})
+
 test('original feature entry points remain visible and usable', async ({ page }, info) => {
   test.skip(info.project.name !== 'desktop', 'Feature inventory runs once')
   await seed(page)

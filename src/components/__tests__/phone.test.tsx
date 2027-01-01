@@ -238,6 +238,29 @@ describe('money on a day', () => {
   })
 })
 
+describe('the notes under a month', () => {
+  const february = (profile: Partial<AppState['profile']>) => {
+    const value = { ...ctx(), state: { ...state, profile: { ...state.profile, ...profile } } }
+    render(
+      <AppContext.Provider value={value}>
+        <CalendarView aside={<p>At the end</p>} />
+      </AppContext.Provider>,
+    )
+    fireEvent.click(screen.getByLabelText('Next month'))
+  }
+
+  it('name the hours paid out beside the holiday', () => {
+    february({ currentVacationHours: 84 })
+    expect(screen.getByText(/^Feb 12: [\d.]+ hours paid out,$/)).toBeTruthy()
+    expect(screen.getByText("Feb 15: Presidents' Day")).toBeTruthy()
+    expect(screen.getByText('At the end')).toBeTruthy()
+  })
+  it('say nothing of a payout when none is due', () => {
+    february({ currentVacationHours: 20 })
+    expect(screen.queryByText(/paid out/)).toBeNull()
+  })
+})
+
 describe('a finger across the calendar', () => {
   const swipe = (days: Element, by: number) => {
     const at = (x: number) => ({ touches: [{ clientX: x, clientY: 300 }] })

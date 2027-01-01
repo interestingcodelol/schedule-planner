@@ -18,6 +18,8 @@ export type Answer = {
   word: 'Yes, you can' | 'Not quite'
   /** What it costs, or what is in the way. */
   sentence: string
+  /** Hours needed, at the start and after: whichever of them the sentence leaves out. */
+  facts: string | null
   /** The plans ahead, the ones in trouble always. */
   plans: PlanRow[]
   /** Plans left out of `plans`; all of them are covered. */
@@ -132,7 +134,10 @@ export function answer(state: AppState, q: Question, today: string): Answer {
   const broken = v.broken
 
   const list = rows(checked.plans)
-  const keep = staysCovered(checked.plans, q.start) ?? `You keep ${hrs(v.left)}.`
+  const covered = staysCovered(checked.plans, q.start)
+  const keep = covered ?? `You keep ${hrs(v.left)}.`
+  // Two kinds of hours: say how many of each.
+  const both = source === 'any' && v.drawn.bank > EPS && v.drawn.vacation > EPS
   let sentence: string
   if (split) {
     sentence =
@@ -157,8 +162,6 @@ export function answer(state: AppState, q: Question, today: string): Answer {
     // The days off themselves cross a payday (or the new year's sick hours).
     sentence = `It costs ${plural(v.hours, 'hour')}. You'll have ${hrs(have)} by then and get ${hrs(v.left + v.hours - have)} more ${v.days === 1 ? 'that day' : 'on the way'}. ${keep}`
   } else {
-    // Two kinds of hours: say how many of each.
-    const both = source === 'any' && v.drawn.bank > EPS && v.drawn.vacation > EPS
     const parts = source === 'any' && v.drawn.bank > EPS ? ', all from the bank' : ''
     // A payday in between: say it, or the numbers don't add up.
     const got = v.left + v.hours - have
@@ -169,6 +172,16 @@ export function answer(state: AppState, q: Question, today: string): Answer {
   }
 
   const yes = split !== null || (v.short === 0 && !broken)
+  const left = hrs(Math.max(0, checked.left))
+  const before = ahead
+    ? `You'd have ${plural(have, `${pool} hour`)} at the start`
+    : `You have ${plural(have, `${pool} hour`)} now`
+  const around = `${before} and ${ahead ? '' : 'would have '}${left} after.`
+  let facts: string | null = null
+  if (split) facts = `You'd have ${plural(checked.left, 'vacation hour')} left.`
+  else if (!yes) facts = v.short > 0 ? around : `It needs ${plural(v.hours, 'hour')}. ${around}`
+  else if (both && v.hours <= have + 0.05) facts = covered ? around : `${before}.`
+  else if (covered) facts = `You'd have ${left} left after it.`
   const fixes: Fix[] = []
   if (!yes && q.kind === 'off') {
     const { shorter, trim, later } = v.fix
@@ -188,6 +201,7 @@ export function answer(state: AppState, q: Question, today: string): Answer {
     yes,
     word: yes ? 'Yes, you can' : 'Not quite',
     sentence,
+    facts,
     ...list,
     fixes: fixes.slice(0, 2),
     source,

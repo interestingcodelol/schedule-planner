@@ -1,6 +1,6 @@
 import { getNowInZone } from '../lib/timeUtils'
 import { countWorkDays } from '../lib/projection'
-import { lazy, Suspense, useMemo, useState, useRef, useEffect } from 'react'
+import { Fragment, lazy, Suspense, useMemo, useState, useRef, useEffect, type ReactNode } from 'react'
 import {
   addMonths,
   subMonths,
@@ -20,7 +20,7 @@ import { useAppState } from '../context'
 import { CalendarDay } from './CalendarDay'
 import type { PlannedVacation } from '../lib/types'
 import { getHolidayName, isHoliday, shortHoliday } from '../lib/holidays'
-import { isPayday } from '../lib/dayMoney'
+import { isPayday, payoutIn } from '../lib/dayMoney'
 import { subscribeToCalendarNav } from '../lib/calendarNav'
 import { showToast } from '../lib/toastBus'
 import { useMonthSwipe } from '../lib/useMonthSwipe'
@@ -34,7 +34,8 @@ import { LazyPanelBoundary } from './LazyPanelBoundary'
 const loadDayPopover = () => import('./DayPopover')
 const DayPopover = lazy(() => loadDayPopover().then((m) => ({ default: m.DayPopover })))
 
-export function CalendarView() {
+/** `aside` stands at the end of the line with the colors. */
+export function CalendarView({ aside }: { aside?: ReactNode }) {
   const {
     state,
     addVacation,
@@ -74,13 +75,18 @@ export function CalendarView() {
     return allDays
   }, [currentMonth])
 
-  const freeDays = days
+  const payout = payoutIn(state, currentMonth, today)
+  /** What a phone's day has no room to say: a holiday's name, hours paid out. */
+  const monthNotes = days
     .filter((d) => d.getMonth() === currentMonth.getMonth())
     .flatMap((d) => {
       const name = getHolidayName(state.policy, d)
-      return name
-        ? [`${format(d, 'MMM d')}: ${shortHoliday(name)}${isPayday(state, d) ? ', payday' : ''}`]
-        : []
+      const paid = payout?.date.getTime() === d.getTime() && payout.hours
+      const notes = [
+        name && `${shortHoliday(name)}${isPayday(state, d) ? ', payday' : ''}`,
+        paid && `${paid} ${paid === 1 ? 'hour' : 'hours'} paid out`,
+      ].filter(Boolean)
+      return notes.length ? [`${format(d, 'MMM d')}: ${notes.join(', ')}`] : []
     })
 
   const monthStats = useMemo(() => {
@@ -440,8 +446,19 @@ export function CalendarView() {
           <span className="w-2 h-2 rounded-full bg-red-500" />
           Can't afford
         </span>
-        {/* A phone's day has no room for a holiday's name. */}
-        {freeDays.length > 0 && <p className="sm:hidden basis-full">{freeDays.join(', ')}</p>}
+        {monthNotes.length > 0 && (
+          <p className="sm:hidden basis-full">
+            {monthNotes.map((note, i) => (
+              <Fragment key={note}>
+                <span className="inline-block">
+                  {note}
+                  {i < monthNotes.length - 1 && ','}
+                </span>{' '}
+              </Fragment>
+            ))}
+          </p>
+        )}
+        {aside}
       </div>
     </div>
   )

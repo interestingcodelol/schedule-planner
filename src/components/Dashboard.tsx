@@ -142,7 +142,7 @@ export function Dashboard() {
             data-tour="calendar"
             ref={calendarRef}
           >
-            <CalendarView />
+            <CalendarView aside={<LinkLine onOpen={() => setShowSettings('devices')} />} />
           </div>
           <div className="lg:col-span-4 flex flex-col gap-3 lg:min-h-0">
             <div data-tour="planner" className="shrink-0">
@@ -155,7 +155,6 @@ export function Dashboard() {
             </div>
           </div>
         </div>
-        <LinkLine onOpen={() => setShowSettings('devices')} />
       </main>
 
       {phone && <PhoneBar />}
