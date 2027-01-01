@@ -14,8 +14,8 @@ export type ChangelogEntry = {
  */
 export const changelog: ChangelogEntry[] = [
   {
-    id: '2026-12-31',
-    month: 'December 2026',
+    id: '2027-01-01',
+    month: 'January 2027',
     changes: [
       // Only where devices can be linked (docs/linking.md).
       ...(import.meta.env.VITE_LINKING === 'off' ? [] : [
